@@ -945,6 +945,11 @@ pub fn catalog_json() -> Value {
             vec![p("signal", "signal")],
         ),
         (
+            BlockKind::SetInput { signal: s() },
+            "Set input A/B",
+            vec![p("signal", "strip")],
+        ),
+        (
             BlockKind::SetFader {
                 signal: s(),
                 ramp_ms: 10.0,
@@ -1109,7 +1114,7 @@ mod tests {
             .collect();
         let unique: std::collections::BTreeSet<&str> = types.iter().copied().collect();
         assert_eq!(types.len(), unique.len());
-        assert_eq!(types.len(), 49);
+        assert_eq!(types.len(), 50);
         let edge = c
             .as_array()
             .unwrap()

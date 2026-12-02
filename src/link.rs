@@ -382,7 +382,7 @@ pub fn desk_of(mix: &Mix) -> Desk {
                 fader_db: s.fader_db,
                 mute: s.mute,
                 colour: s.colour.clone(),
-                patch: s.patch.iter().map(patch_label).collect(),
+                patch: s.active_patch().iter().map(patch_label).collect(),
             })
             .collect(),
         buses: mix

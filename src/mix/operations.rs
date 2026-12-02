@@ -311,9 +311,14 @@ fn replace_refs(mix: &mut Mix, old: &[String], new: &[String]) {
             _ => None,
         }
     };
-    let mut repatched: Vec<(usize, usize, Option<super::model::Patch>)> = Vec::new();
+    // (strip, input set B, channel, new point)
+    let mut repatched: Vec<(usize, bool, usize, Option<super::model::Patch>)> = Vec::new();
     for (k, st) in mix.strips.iter().enumerate() {
-        for (ch, p) in st.patch.iter().enumerate() {
+        let sets = st.patch.iter().map(|p| (false, p));
+        let sets = sets
+            .enumerate()
+            .chain(st.patch_b.iter().map(|p| (true, p)).enumerate());
+        for (ch, (b, p)) in sets {
             let Some(super::model::Patch::Signal(sp)) = p else {
                 continue;
             };
@@ -330,11 +335,16 @@ fn replace_refs(mix: &mut Mix, old: &[String], new: &[String]) {
                         tap: sp.tap.clone(),
                     })
                 });
-            repatched.push((k, ch, point));
+            repatched.push((k, b, ch, point));
         }
     }
-    for (k, ch, p) in repatched {
-        mix.strips[k].patch[ch] = p;
+    for (k, b, ch, p) in repatched {
+        let s = &mut mix.strips[k];
+        if b {
+            s.patch_b[ch] = p;
+        } else {
+            s.patch[ch] = p;
+        }
     }
     let Some(n) = first else { return };
     // A published output of one of them is the first new strip's (once).
@@ -414,6 +424,15 @@ pub fn link(
     linked.name = name.unwrap_or_else(|| first.name.clone());
     linked.format = format;
     linked.patch = parts.iter().map(|s| s.patch[0].clone()).collect();
+    // The B input set (B5) only when every part has one.
+    linked.patch_b = if parts.iter().all(|s| !s.patch_b.is_empty()) {
+        parts.iter().map(|s| s.patch_b[0].clone()).collect()
+    } else {
+        Vec::new()
+    };
+    if linked.patch_b.is_empty() {
+        linked.input_set = super::model::InputSet::A;
+    }
     linked.polarity = parts.iter().map(|s| s.polarity[0]).collect();
     linked.pan = 0.0;
     linked.width = 1.0;
@@ -483,6 +502,9 @@ pub fn unlink(mix: &mut Mix, strip: &str) -> Result<Made, String> {
         m.name = format!("{} {}", s.name, ["L", "R"][k]);
         m.format = Format::Mono;
         m.patch = vec![s.patch[k].clone()];
+        if !s.patch_b.is_empty() {
+            m.patch_b = vec![s.patch_b[k].clone()];
+        }
         m.polarity = vec![s.polarity[k]];
         m.pan = pan;
         m.width = 1.0;

@@ -66,8 +66,11 @@ it), in a custom view the view's. The view and bank choice sit beside the tabs:
 views ("Edit views…": banks of strips, VCAs and buses in any order). A stereo or
 wider strip shows its first channel's source; a click opens every channel's source
 side by side. Its patch is linked by default: choose the first channel and the
-others follow in order on the same input (untick "Link" in that dialog to choose
-each). Besides the inputs and talkback mics the dialog lists every bus,
+others follow in order, from one input into the next (6·1, 6·2, 7·1 …; untick "Link"
+in that dialog to choose each). The dialog also holds a second patch, the B input
+set ("Add B input set"; a mono strip's input list has "A/B inputs…"), and which set is
+heard; a strip with a B set shows an A/B button beside its input that switches with a
+short crossfade (also in the graph view: click a strip; and the logic's `set-input`). Besides the inputs and talkback mics the dialog lists every bus,
 every strip's direct out and every virtual output (1.6.0); an entry that would close
 a feedback loop is greyed out, and the server refuses one with the loop in the
 message. "Sel" beside Mute selects the strip as a click on it does. Wider strips have one
@@ -83,9 +86,10 @@ shows its level, grey. Strips of 8 or more channels are wider, with narrow meter
 bars. The pan right above PFL/AFL is L/R only, whatever the format (mono: pan;
 stereo and wider: the balance of the left and right channels). A strip whose
 post-pan sends feed a 5.1, 7.1, 5.1.4 or 7.1.4 bus has a "◎" surround button: it
-opens the surround panner, a top view of the layout with the source (drag on it:
-left/right, front/rear; height, spread, divergence and LFE beside it), for a wider
-strip one panner per channel; "Restore 1:1" removes it. A strip of two or more
+opens the surround panner, a top view of the layout with the source (drag anywhere
+inside the circle: the angle is the position, the distance from the centre the
+spread; on 5.1.4/7.1.4 a vertical height slider beside it; divergence, LFE and "LFE
+only" below), for a wider strip one panner per channel (each with "LFE only"); "Restore 1:1" removes it. A strip of two or more
 channels unfolds with the triangle left of its format: a fader, trim, mute and
 meter per channel under a bar that shows and switches whether they are linked
 (linked, the default: one moves all and keeps their offsets; unlinked: each keeps
@@ -103,7 +107,7 @@ of the palette has the fader, direct outs, inserts and the automixer (an automix
 signal without one shows it dashed before the fader, drag it to place it); EQ curve with band handles (a double-click resets a band;
 high- and low-pass bands with their slope), one band's controls at a time, filter,
 dynamics transfer curves with the live level, de-esser listen, keys, the surround
-panner's position pad (spread: a bubble around the dot grows and drifts to the centre; the dot keeps its position and height); every
+panner's position pad (the dot's distance from the centre is the spread; the height a slider beside it); every
 band's gain reduction of a multiband or dynamic EQ; copy and paste of units (a
 unit's ⧉ puts it on the browser's clipboard; the clipboard bar pastes all or one,
 a unit's ⇩ takes the copied unit of its type); the signal flow below the chain
@@ -584,7 +588,11 @@ an id gets `strip-<n>` or `bus-<n>`.
   without one (1.6.0, C3).
   `patch` has one entry per strip channel: `{"input": n, "channel": c}` (both from
   1) or `null`. A channel the input does not have is silent and shows `missing` in
-  `patch_state`. Outputs of the mix are inputs too (D1, 1.6.0), read in the same
+  `patch_state`. `patch_b` (1.7.0, left out while empty) is a second patch, the B
+  input set, with the same entries (`[]` removes it and selects A; its state in
+  `patch_b_state`), and `input_set` (`"a"`, the default and left out, or `"b"`) the set
+  that is heard: a switch crossfades over the change's `ramp_ms` (default 10 ms), the
+  processing stays; `"b"` without a B set is refused. Outputs of the mix are inputs too (D1, 1.6.0), read in the same
   block without extra delay: `{"signal": "<bus or strip>", "tap"?: <tap>, "channel":
   c}` (a bus's bus out or a strip's direct out, default post-fader; any tap of the
   signal, also `{"after": "<node id>"}`) and `{"output": "<key or slot>", "channel":
@@ -612,8 +620,10 @@ an id gets `strip-<n>` or `bus-<n>`.
     bus's layout, read before the L/R panner (a send with its own `pan` keeps it;
     pre-fader and other taps are not panned); every other bus gets the L/R pan.
     Mono and stereo: one position `[{azimuth_deg, elevation_deg, spread_pct,
-    divergence_pct, lfe_db}]` (as the 1.5 `surround-pan` node; a stereo strip's L
-    and R at ∓30° from it; `elevation_deg` only on 5.1.4 and 7.1.4); wider: one entry
+    divergence_pct, lfe_db, lfe_only?}]` (as the 1.5 `surround-pan` node; a stereo
+    strip's L and R at ∓30° from it; `elevation_deg` only on 5.1.4 and 7.1.4;
+    `lfe_only` (1.7.0) true: no main speaker, the LFE at `lfe_db`, at 0 dB while that
+    is off); wider: one entry
     per channel, `null` for a channel that maps 1:1 (the LFE always does). `[]`
     removes it (1:1).
     A send's own `pan` takes precedence only where it applies (a mono or stereo
@@ -1084,6 +1094,8 @@ those publish last tick's value.
 - actions: `set-mute`, `set-fader` and `set-vca` (with `ramp_ms`), `set-param` (a
   node parameter the DSP smooths, e.g. `threshold_db` or `bands/1/gain_db`, or
   `bypass`; clamped to its range, ramped), `set-pfl`, `set-talk`, `set-publish`,
+  `set-input` (1.7.0: a strip reads its B input set while on, else A; a strip without
+  one stays on A),
   `set-monitor` (a monitor's source), `set-route` (while on, virtual output
   `output` (its id: key or slot number) takes input `input` straight through; off clears it if it still has
   that input; both `null` until chosen), `loudness-control` (start, stop, reset),

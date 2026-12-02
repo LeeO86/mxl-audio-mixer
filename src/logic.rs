@@ -162,6 +162,11 @@ pub enum Act {
         signal: String,
         on: bool,
     },
+    /// The strip's input set (B5): B when `b`, else A.
+    Input {
+        signal: String,
+        b: bool,
+    },
     Fader {
         signal: String,
         db: f64,
@@ -237,6 +242,9 @@ impl Act {
     pub fn describe(&self) -> String {
         match self {
             Self::Mute { signal, on } => format!("mute {signal} {}", on_off(*on)),
+            Self::Input { signal, b } => {
+                format!("input {signal} {}", if *b { "B" } else { "A" })
+            }
             Self::Fader { signal, db, .. } => format!("fader {signal} {} dB", format_number(*db)),
             Self::Vca { vca, db, .. } => format!("VCA {vca} {} dB", format_number(*db)),
             Self::Param {
@@ -346,6 +354,7 @@ fn min_ticks(kind: &BlockKind) -> u64 {
         BlockKind::Webhook { .. } => 10,
         BlockKind::TslOut { .. } => 5,
         BlockKind::SetMute { .. }
+        | BlockKind::SetInput { .. }
         | BlockKind::SetFader { .. }
         | BlockKind::SetVca { .. }
         | BlockKind::SetParam { .. } => 2,
@@ -777,6 +786,10 @@ impl Run {
             BlockKind::SetMute { signal } => follow_bool(s, &|on| Act::Mute {
                 signal: signal.clone(),
                 on,
+            }),
+            BlockKind::SetInput { signal } => follow_bool(s, &|on| Act::Input {
+                signal: signal.clone(),
+                b: on,
             }),
             BlockKind::SetPfl { signal } => follow_bool(s, &|on| Act::Pfl {
                 signal: signal.clone(),

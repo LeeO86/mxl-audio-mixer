@@ -27,6 +27,7 @@ fn position(kind: &ProcKind) -> Option<SurroundPos> {
             spread_pct: *spread_pct,
             divergence_pct: *divergence_pct,
             lfe_db: *lfe_db,
+            lfe_only: false,
         }),
         _ => None,
     }

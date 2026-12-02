@@ -17,7 +17,7 @@ import ConfirmButton from "./ConfirmButton.vue";
 import LogicNode from "./LogicNode.vue";
 import LogicParam from "./LogicParam.vue";
 import { api, exchange, fmtDb } from "../api.js";
-import { act, inputName, live, room, signalOf, signals, vcas } from "../store.js";
+import { act, inputName, live, room, signalOf, signals, strips, vcas } from "../store.js";
 import { vouts } from "../vouts.js";
 import { PORT_TYPES, boundary, canWire, clipboard, copyOf, forget, freshId, group, history, historyOf, pasted, portName, portsOf, record, resource, same, sameEdit, ungroup } from "../logicEdit.js";
 
@@ -394,6 +394,7 @@ function optionsOf(p, b) {
   if (p.options) return p.options.map((o) => (typeof o === "object" ? { id: o.id ?? o.value, name: o.name ?? o.label ?? o.id ?? o.value } : { id: o, name: o }));
   const named = (list) => list.map((x) => ({ id: x.id, name: x.name || x.id }));
   if (p.kind === "signal") return named(signals.value);
+  if (p.kind === "strip") return named(strips.value);
   if (p.kind === "signal-or-vca") return named([...signals.value, ...vcas.value]);
   if (p.kind === "vca") return named(vcas.value);
   if (p.kind === "snapshot") return named(snapshots.value);
@@ -418,14 +419,14 @@ const NUMBER_KINDS = ["number", "integer"];
 // A parameter the catalog marks `blank` (a TSL out's index) starts as null, also not chosen yet (D247).
 // Other parameters take the catalog's default, else 1000 ms or the lowest number allowed. So every block,
 // actions too, lands at once where it is dropped (D246). A string is why the block cannot be made.
-const BLANK_KINDS = ["signal", "signal-or-vca", "vca", "snapshot", "monitor", "mic", "destination", "node", "param", "url"];
+const BLANK_KINDS = ["signal", "signal-or-vca", "strip", "vca", "snapshot", "monitor", "mic", "destination", "node", "param", "url"];
 function paramsFor(type, inView) {
   const e = entryOf(type);
   const params = {};
   for (const p of e?.params || []) {
     let v = p.default ?? (p.kind === "source" || p.blank ? null : undefined);
     if (p.name === "name" && (type === "macro-in" || type === "macro-out")) v = freshId(type === "macro-in" ? "in" : "out", new Set(inView.filter((b) => b.type === type).map((b) => b.name)));
-    if (v === undefined && BLANK_KINDS.includes(p.kind)) v = p.kind.startsWith("signal") && signals.value.some((x) => x.id === addSignal.value) ? addSignal.value : "";
+    if (v === undefined && BLANK_KINDS.includes(p.kind)) v = (p.kind.startsWith("signal") ? signals : p.kind === "strip" ? strips : { value: [] }).value.some((x) => x.id === addSignal.value) ? addSignal.value : "";
     if (v === undefined && p.name === "ms") v = 1000;
     if (v === undefined) {
       const opts = optionsOf(p, { type, ...params });

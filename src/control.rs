@@ -16,7 +16,7 @@ use crate::inputs::Inputs;
 use crate::loudness::LoudnessMeters;
 use crate::meters::Meters;
 use crate::mix::compile::{Compiler, LayoutNode};
-use crate::mix::model::{Kind, Mix, Patch, Strip};
+use crate::mix::model::{InputSet, Kind, Mix, Patch};
 use crate::outputs::{OutputSpec, Outputs};
 
 /// Time between fading out the nodes a change removes or rewires and the swap:
@@ -413,7 +413,11 @@ impl Control {
                         (index, crate::tally::OutDisplay { left, right, label }),
                     );
                 }
-                Act::Mute { .. } | Act::Fader { .. } | Act::Vca { .. } | Act::Param { .. } => {
+                Act::Mute { .. }
+                | Act::Input { .. }
+                | Act::Fader { .. }
+                | Act::Vca { .. }
+                | Act::Param { .. } => {
                     // The newest value of a block waits for the change lock.
                     self.logic_values
                         .retain(|x| !(x.graph == a.graph && x.block == a.block));
@@ -1427,10 +1431,9 @@ impl Control {
         }
     }
 
-    /// The patch state of each channel of `strip`.
-    pub fn patch_state(&self, strip: &Strip) -> Vec<PatchState> {
-        strip
-            .patch
+    /// The patch state of each channel of a strip's input set `patch`.
+    pub fn patch_state(&self, patch: &[Option<Patch>]) -> Vec<PatchState> {
+        patch
             .iter()
             .map(|p| match p {
                 None => PatchState::Unpatched,
@@ -1519,6 +1522,16 @@ type LogicInputs = (
 fn apply_value_act(mix: &mut Mix, act: crate::logic::Act) {
     use crate::logic::Act;
     match act {
+        Act::Input { signal, b } => {
+            // A strip without a B set stays on A (B5).
+            for s in mix.strips.iter_mut().filter(|s| s.id == signal) {
+                s.input_set = if b && !s.patch_b.is_empty() {
+                    InputSet::B
+                } else {
+                    InputSet::A
+                };
+            }
+        }
         Act::Mute { signal, on } => {
             for s in mix.strips.iter_mut().filter(|s| s.id == signal) {
                 s.mute = on;
@@ -1780,6 +1793,34 @@ fn label_clashes(
 
 #[cfg(test)]
 mod tests {
+    /// B5: the logic's set-input picks B only on a strip that has a B set.
+    #[test]
+    fn logic_input_set() {
+        use super::apply_value_act;
+        use crate::logic::Act;
+        use crate::mix::model::{InputSet, Mix, Strip};
+        use crate::mix::Format;
+        let mut m = Mix::default();
+        m.strips.push(Strip::new("a", Format::Mono));
+        m.strips.push(Strip::new("b", Format::Mono));
+        m.strips[0].patch_b = vec![None];
+        let set = |m: &mut Mix, id: &str, b| {
+            apply_value_act(
+                m,
+                Act::Input {
+                    signal: id.into(),
+                    b,
+                },
+            )
+        };
+        set(&mut m, "a", true);
+        set(&mut m, "b", true);
+        assert_eq!(m.strips[0].input_set, InputSet::B);
+        assert_eq!(m.strips[1].input_set, InputSet::A);
+        set(&mut m, "a", false);
+        assert_eq!(m.strips[0].input_set, InputSet::A);
+    }
+
     #[test]
     fn published_labels_must_not_clash() {
         use super::label_clashes;

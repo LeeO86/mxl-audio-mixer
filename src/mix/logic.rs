@@ -304,6 +304,11 @@ pub enum BlockKind {
     SetPublish {
         signal: String,
     },
+    /// The strip reads its B input set while `in` is on, else its A set (B5,
+    /// 1.7.0); a strip without a B set stays on A.
+    SetInput {
+        signal: String,
+    },
     /// While `in` is on, virtual output `output` (its id: the `MIXER_OUTPUTS`
     /// key, else the slot number as text) takes input `input` (from 1)
     /// straight through; when it turns off, the output is cleared if it still
@@ -493,6 +498,7 @@ impl BlockKind {
             | Self::SetPfl { .. }
             | Self::SetTalk { .. }
             | Self::SetPublish { .. }
+            | Self::SetInput { .. }
             | Self::SetRoute { .. } => (vec![port("in", B)], vec![]),
             Self::SetFader { .. } | Self::SetVca { .. } => (vec![port("level", L)], vec![]),
             Self::SetParam { .. } => (vec![port("value", N)], vec![]),
@@ -630,6 +636,7 @@ impl BlockKind {
             Self::SetPfl { .. } => "set-pfl",
             Self::SetTalk { .. } => "set-talk",
             Self::SetPublish { .. } => "set-publish",
+            Self::SetInput { .. } => "set-input",
             Self::SetRoute { .. } => "set-route",
             Self::SetMonitor { .. } => "set-monitor",
             Self::LoudnessControl { .. } => "loudness-control",
@@ -682,6 +689,7 @@ impl BlockKind {
             | Self::SetParam { signal, .. }
             | Self::SetPfl { signal }
             | Self::SetPublish { signal }
+            | Self::SetInput { signal }
             | Self::LoudnessControl { signal, .. } => Some(signal),
             Self::SetVca { vca, .. } => Some(vca),
             _ => None,
@@ -704,6 +712,7 @@ impl BlockKind {
             | Self::SetParam { signal, .. }
             | Self::SetPfl { signal }
             | Self::SetPublish { signal }
+            | Self::SetInput { signal }
             | Self::LoudnessControl { signal, .. } => Some(signal),
             Self::SetVca { vca, .. } => Some(vca),
             _ => None,
@@ -1409,6 +1418,9 @@ fn check_block(mix: &Mix, kind: &BlockKind, in_macro: bool) -> BlockCheck {
         BlockKind::SetFader { ramp_ms, .. } | BlockKind::SetVca { ramp_ms, .. } => {
             plain(range("ramp_ms", *ramp_ms, 0.0, MAX_RAMP_MS))
         }
+        BlockKind::SetInput { signal } if mix.strip(signal).is_none() => {
+            Err((None, format!("{signal} is not a strip")))
+        }
         BlockKind::SetParam {
             signal,
             node,
@@ -1957,6 +1969,13 @@ pub(crate) mod tests {
             signal: "nope".into()
         }));
         assert!(bad(BlockKind::Timer { ms: -1.0 }));
+        // Set input A/B (B5): a strip only.
+        assert!(!bad(BlockKind::SetInput {
+            signal: "vox".into()
+        }));
+        assert!(bad(BlockKind::SetInput {
+            signal: "nope".into()
+        }));
         // A webhook dropped from the palette has no URL yet: valid and inert (D164).
         let hook = BlockKind::Webhook { url: String::new() };
         assert!(hook.target_unset());

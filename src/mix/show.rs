@@ -519,6 +519,8 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         }
         };
         let mut m = Mix::default();

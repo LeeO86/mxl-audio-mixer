@@ -411,6 +411,21 @@ rates other than 48 kHz, recording.
 
 ### 5.2 Routing details
 
+- **Input sets A/B (1.7.0, B5):** a strip of any format can have a second patch,
+  `patch_b`, prepared beside its patch (`patch`, A); `input_set` (`a`, the default, or
+  `b`) says which one is heard. Design: both sets are in the plan and read every block
+  into a buffer each (aligned to the later of the two); two gain nodes sum them into
+  the strip's input (the heard set's at 1, the other's at 0) before the trim. A switch
+  only moves those two values, so the DSP thread ramps them (a short linear
+  crossfade: the change's `ramp_ms`, default 10 ms; logic actions 10 ms) with no plan
+  swap and no allocation, and the strip's processing (trim, chain, fader, sends) stays
+  as it is. A set's node changes with its sources, so a repatch of the heard set fades
+  in as before and a repatch of the other one is silent; adding or removing the B set
+  leaves the heard path alone. Both sets count for the signal order and loop checks.
+  Without `patch_b` nothing changes (old shows load as before; the fields are left out
+  of the JSON while unused). The input dialog, the strip's A/B button, the graph view
+  (click a strip) and the logic's `set-input` action switch it; it is not part of
+  snapshots (like the patch). A rollback drops both fields (the strip reads A).
 - **Per-send surround panning:** a send from a mono or stereo source into a 5.1, 7.1,
   5.1.4 or 7.1.4 bus can have its own surround panner (`pan`: position, spread,
   divergence, LFE, as the surround panner node; the heights of 5.1.4/7.1.4 get none).
@@ -422,9 +437,14 @@ rates other than 48 kHz, recording.
   layout (height only on 5.1.4/7.1.4), read before the strip's L/R panner, as a
   ramped matrix per send; a send with its own `pan` keeps that, other taps and a
   block-delay send are not panned, and every other bus gets the L/R pan. A mono or
-  stereo strip has one position (position, height, spread, divergence, LFE); a wider
-  strip one per channel, a channel without one (and every LFE) maps 1:1 through the
-  width mapping. A wider strip's matrix is one ramped column per channel (a node holds
+  stereo strip has one position (position, height, spread, divergence, LFE, "LFE
+  only"); a wider strip one per channel, a channel without one (and every LFE) maps 1:1
+  through the width mapping. "LFE only" (`lfe_only`, 1.7.0 B2) silences the main
+  speakers and feeds the LFE at the position's LFE level (0 dB while that is off).
+  In the UI (1.7.0, B3/B4) the position is placed anywhere inside the circle: the angle
+  is the azimuth, the distance from the centre the spread (on the circle 0 %, in the
+  centre 100 %); the height of 5.1.4/7.1.4 is a vertical slider beside the pad (no inner
+  ring). A wider strip's matrix is one ramped column per channel (a node holds
   at most 24 values), each summed into the bus by the send. The L/R panner itself is a
   mono pan, a stereo balance (and width), or for wider strips a balance: the left
   channels (L, Ls, Lss, Lrs, Ltf, Ltr) and the right ones with the stereo balance law,
@@ -498,9 +518,9 @@ across multichannel signals, parameter smoothing.
   and gain-reduction metering exposed to the UI. Multiband and dynamic EQ also
   report the gain reduction of every band.
 - Surround panner spread: each speaker's power is (1 − spread) × the point source's
-  plus spread × an equal share; the UI draws it as a translucent bubble around the
-  source dot that grows and drifts towards the centre, at 100 % over every speaker.
-  The dot stays where it is panned (its distance from the centre is its height).
+  plus spread × an equal share; since 1.7.0 (B3) the UI shows it as the dot's distance
+  from the centre (the dot on the circle: a point source; in the centre: every speaker
+  alike), and the height is a slider of its own.
 - **Leveler** (inspired by the idea of master_me, an own implementation, no code
   taken from it): the short-term loudness (BS.1770 K-weighting and channel weights,
   100 ms segments, the last 3 s) is measured in the node, gated per segment: a
@@ -667,7 +687,8 @@ The control room is a dedicated part of the engine and UI, not just another bus.
   - **Actions:** mute/unmute, set fader/VCA (with ramp), set any node parameter, PFL,
     talkback on/off, recall snapshot, start/reset loudness measurement, change monitor
     source, publish/unpublish signal, route an input straight to a virtual output
-    (while on; cleared when off), TSL tally out, HTTP webhook out, log/marker.
+    (while on; cleared when off), a strip's input set A/B (B while on; 1.7.0, B5), TSL
+    tally out, HTTP webhook out, log/marker.
 - Each graph can be enabled/disabled, has a name and description, and is saved in the
   show file.
 
@@ -762,6 +783,11 @@ new ones:
   fader at its position with them. "Sel" beside Mute selects the strip. A strip of two
   or more channels unfolds (the triangle left of its format) into a fader, trim, mute
   and meter per channel under a link bar (§5).
+- 1.7.0 (B1–B5): a linked input patch goes on into the next inputs (6·1, 6·2, 7·1, 7·2,
+  8·1 …). The input dialog edits both input sets (A, B) and which one is heard; a strip
+  with a B set shows an A/B button beside its input. The surround panner's dot is placed
+  freely inside the circle (the spread), the height is a vertical slider beside the pad,
+  and "LFE only" sends a position to the LFE alone.
 
 ### 12.2 Processing chain editor
 

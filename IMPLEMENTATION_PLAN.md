@@ -2599,3 +2599,24 @@ block); the model in `src/mix/model.rs` (`Strip.surround`, `members`, `unlinked`
 | D310 | The automatic delay covers the worst arrival lag of the last `MIXER_INPUT_DELAY_WINDOW_S` (300 s, per-second peaks) plus `MIXER_INPUT_DELAY_MARGIN_MS` (1 ms) and `MIXER_INPUT_DELAY_MARGIN_PCT` (20 %) of that lag above the read offset. Up at once when less than half the margin is left or a block was late; down when the window's worst stayed 1 ms lower for a hold time, at most once per hold time. Start-up: 5 s window and hold for 60 s, ended by a second late event or a lag that needs about the seeded delay. Replaces the short/recurring floors of D235/D236. | D-347: a replicated flow with a long tail (p50 11, p99 20, p99.9 25 ms) lost a block for every new spike above p99.9 + 1 ms (lab and simulation: about 30 per hour at 33 ms). The worst of 5 min with a margin that grows with the lag loses under one per hour at about +9 ms (curve in the 1.6.0 notes); a local input's worst is about its p99.9 and its margin about 1 ms, so its delay stays. |
 | D311 | `dsp_deadline_misses_total` counts the blocks skipped (silence), once each; how late the thread woke is a histogram of its own. The process takes a local memory policy at start (`MIXER_NUMA_LOCAL`). | A wake more than a block late always skips the next block, which was counted too: every stall counted twice (the "pairs" of the 1.5.0 lab). The mixer's block takes ≤ 1 ms of the 2 ms in the lab: misses are the DSP thread not run in time; the new metrics tell scheduling from work, preemptions and page faults. Automatic NUMA balancing gave the DSP thread 12 000 hinting faults and moved 79 of its pages in its first minutes; with the policy none. |
 | D312 | Outputs are strip inputs inside the mix (no MXL round trip, no extra delay); a virtual output as input reads its source channel for channel (a monitor cannot feed a strip: monitors come after every signal). Loops are refused, never delayed (the owner). An input routed to an own flow that carries it is refused: at the UI route, at an IS-05 activation (the handler rejects it: 500 with the reason) and at every later mix change (`Control::stage`). Channels of one strip that arrive with different latencies are delayed to the latest. A rollback to 1.5.1 saves such channels as `null` with `patch_exact` beside (1.5.1's untagged patch cannot be repaired). An insert (C4) send → outside device → return input is never refused: the return is an MXL input, no edge of the mix, and an insert send flow is no signal of the mix. | The owner wants every output available as an input "directly"; through MXL the 1.5.1 timestamps would make such a loop raise its own delay up to the maximum. |
+
+## 1.7.0: inputs, panner, A/B input sets (B1–B5)
+
+#### What exists
+
+- `src/mix/model.rs`: `Strip::patch_b` and `Strip::input_set` (`InputSet::A | B`,
+  serde defaults, left out while unused), `Strip::active_patch()`, `Strip::patches()`
+  (both sets, for the order, loops, validation and deletes); `SurroundPos::lfe_only`.
+- `src/mix/compile.rs`: both sets read into a span each, aligned together, then
+  `strip/<id>/ab/a` (a gain per channel) and `strip/<id>/ab/b` (a send with an
+  identity) into the strip's input before the trim; `src/mix/spatial.rs`: `lfe_only`.
+- Logic: `set-input` (`BlockKind::SetInput`, `Act::Input`, staged like a mute).
+- UI: `StripPatch.vue` (both sets, A/B button, `set` prop for the graph view),
+  `SurroundPad.vue` (free position = spread, height slider), `console.js`
+  `linkedPatch`/`isLinked` across inputs; tests `web/tests/patch17.mjs` (no browser),
+  `web/tests/inputs17.mjs` (ui.sh).
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D313 | A/B input sets are two patches of one strip, both always in the plan; the switch is two ramped gain values (the change's ramp, default 10 ms; logic 10 ms), no plan swap. The trim's signature no longer holds the sources; each set's gain node does, so a repatch of the heard set fades in, of the other one is silent, and adding/removing B keeps the heard path's nodes. B selected without a B set is refused; the logic action on such a strip stays on A. Not in snapshots (as the patch). | Real time and click-free (no rebuild, no allocation); B can be prepared while A is on air. |
+| D314 | The pad's distance from the centre is `spread_pct` (on the circle 0 %, centre 100 %); no new field. The height moved from the dot's distance to a slider. "LFE only" is a flag on the position (LFE at `lfe_db`, 0 dB while off); not on a send's own `pan`. A linked patch continues into the next input with channels (status order); without one, on the same input as before. | Same audio model as 1.6 (old shows unchanged); the operator asked for a free point instead of a spread control. |

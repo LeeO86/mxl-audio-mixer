@@ -162,7 +162,6 @@ async function copyFlow(o) {
       <SurroundPad :node="panNode" @change="setPan" />
       <template v-if="current.pan">
         <Pot label="Position" unit="°" :value="current.pan.azimuth_deg" :min="-180" :max="180" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ azimuth_deg: v })" />
-        <Pot label="Spread" unit="%" :value="current.pan.spread_pct" :min="0" :max="100" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ spread_pct: v })" />
         <Pot label="Divergence" unit="% (C into L/R)" :value="current.pan.divergence_pct" :min="0" :max="100" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ divergence_pct: v })" />
         <Pot label="LFE" unit="dB (−100: off)" :value="current.pan.lfe_db" :min="-100" :max="10" :def="-100" :fine="0.5" @change="(v) => setPan({ lfe_db: v })" />
         <button class="btn small secondary" title="Remove the send's own panning: the strip's panner again" @click="put({ pan: null })">Use the strip's panner</button>

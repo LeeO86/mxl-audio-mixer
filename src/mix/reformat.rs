@@ -26,6 +26,9 @@ pub fn change_format(mix: &mut Mix, id: &str, format: Format) -> Result<Vec<Stri
         Kind::Strip => {
             let s = mix.strips.iter_mut().find(|s| s.id == id).expect("exists");
             s.patch = adapt_patch(&s.patch, format.channels());
+            if !s.patch_b.is_empty() {
+                s.patch_b = adapt_patch(&s.patch_b, format.channels());
+            }
             s.polarity.resize(format.channels(), false);
             s.format = format;
             s.fit_to_format();
