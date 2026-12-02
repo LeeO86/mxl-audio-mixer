@@ -18,8 +18,14 @@
 // across strips and buses: the pan row holds the pan or the surround button (a bus: empty), the state row
 // the auto gain and the VCAs (or nothing); a stereo strip's width sits with the trim. The ⋮ menu opens next
 // to its button (StripMenu); "Send to BUS" and a bus's "Receive from" tick every routed bus or source.
+//
+// The live values (meters, gain reduction, voice dot, auto gain) are read in small child components
+// (Meter, LiveGr, VadDot, AutoGainChip), not here: they arrive 25 times a second, and read here they
+// redrew every whole strip each time, which kept the browser so busy that a desk's fader moves showed late.
 import { computed, nextTick, ref, watch } from "vue";
 import CheckModal from "./CheckModal.vue";
+import AutoGainChip from "./AutoGainChip.vue";
+import LiveGr from "./LiveGr.vue";
 import Meter from "./Meter.vue";
 import MiniCurve from "./MiniCurve.vue";
 import MiniPot from "./MiniPot.vue";
@@ -29,6 +35,7 @@ import StripMembers from "./StripMembers.vue";
 import StripMenu from "./StripMenu.vue";
 import StripPan from "./StripPan.vue";
 import StripPatch from "./StripPatch.vue";
+import VadDot from "./VadDot.vue";
 import VFader from "./VFader.vue";
 import { api, dbValue, fmtSigned } from "../api.js";
 import { channelLabels } from "../console.js";
@@ -37,7 +44,6 @@ import {
   act,
   addSend,
   buses,
-  autoGain,
   automixOf,
   automixes,
   groupMuted,
@@ -75,7 +81,6 @@ const emit = defineEmits(["open"]);
 
 const s = computed(() => props.signal);
 const channels = computed(() => ({ mono: 1, stereo: 2, "3.0": 3, "5.1": 6, "7.1": 8, "5.1.4": 10, "7.1.4": 12 })[s.value.format] || (Array.isArray(s.value.format?.custom) ? s.value.format.custom.length : 2));
-const meters = computed(() => live.meters[s.value.id] || null);
 const colour = computed(() => s.value.colour || "");
 const selected = computed(() => selection.ids.includes(s.value.id));
 const mySends = computed(() => sends.value.filter((x) => x.from === s.value.id));
@@ -84,18 +89,8 @@ const tally = computed(() => tallyOf(s.value.id));
 const myVcas = computed(() => vcasAbove(s.value.id));
 const otherMute = computed(() => (vcaMuted(s.value.id) ? "VCA" : groupMuted(s.value) ? "group" : ""));
 const dynamics = computed(() => s.value.chain.filter((n) => DYNAMICS.has(n.type)));
-const vad = computed(() => live.vad[s.value.id] || null);
-const auto = computed(() => autoGain(s.value.id));
 const myAutomix = computed(() => automixOf(s.value.id));
 const myMember = computed(() => myAutomix.value?.members.find((m) => m.signal === s.value.id) || null);
-const autoTitle = computed(() => {
-  const am = myAutomix.value;
-  const g = Number.isFinite(auto.value) ? `${auto.value.toFixed(1)} dB` : "−∞";
-  if (!am) return `auto gain ${g} (ducking), after the fader`;
-  return myMember.value?.bypass
-    ? `auto-mix ${am.name}: out of the sharing (0 dB); click to take part again`
-    : `auto gain ${g} (auto-mix ${am.name}), after the fader; click to take this strip out of the sharing`;
-});
 // The auto-mix colour mark (A9): a fixed colour per auto-mix, by its place in the list.
 const AUTOMIX_COLOURS = ["#e08a3a", "#3aa0e0", "#b45ad8", "#4dbf6a", "#d8c23a", "#e05a7a", "#3ac2b0", "#8a8ae0"];
 const automixColour = computed(() => {
@@ -268,7 +263,6 @@ function togglePolarity(ch) {
 const inverted = computed(() => s.value.polarity.filter(Boolean).length);
 const setAllPolarity = (on) => patchSignal(s.value.id, { polarity: s.value.polarity.map(() => on) });
 
-const nodeGr = (n) => meters.value?.nodes?.[n.id]?.gain_reduction_db || 0;
 const busName = (id) => signalOf(id)?.name || id;
 const sendDb = (x) => {
   const v = dbValue(x.gain_db);
@@ -303,7 +297,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
         <span class="fmt"
           >{{ s.format }}<span v-if="bus && s.type && s.type !== 'main' && !(s.type === 'minus' && s.minus)" class="sub" :title="`type: ${s.type}`"> {{ { subgroup: "SUB", aux: "AUX", matrix: "MTX", minus: "N-1" }[s.type] }}</span><span v-if="bus && s.minus" class="minus" :title="`mix-minus: ${busName(s.minus.of)} without ${s.minus.without.map((w) => signalOf(w)?.name || w).join(', ')}`"> −{{ busName(s.minus.of) }}</span><span v-if="s.recall_safe" class="safe" title="recall-safe"> S</span
           ><span v-if="tally?.afv" class="afv" :class="{ open: tally.afv_open }" :title="`audio follows video: tally ${tally.index}, ${tally.afv_open ? 'open' : 'closed'}`"> AFV</span
-          ><span v-if="vad" class="vad" :class="{ on: vad.active }" :title="`voice activity: ${vad.active ? 'speech' : 'no speech'}, probability ${vad.probability.toFixed(2)}`" :data-vad="vad.active ? 'speech' : 'quiet'"> ●</span></span
+          ><VadDot :signal="s.id" /></span
         >
         <div v-if="!compact" class="sicons">
           <button class="sicon gear" :aria-label="`${s.name} processing`" title="open its processing" @click="open">
@@ -318,9 +312,9 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
     </div>
 
     <div v-if="compact" class="grlist">
-      <span v-for="n in dynamics" :key="n.id" class="node" :title="`${n.id}: gain reduction ${nodeGr(n).toFixed(1)} dB`">
+      <span v-for="n in dynamics" :key="n.id" class="node" :title="n.id">
         <span class="nid">{{ n.id }}</span>
-        <span class="gr"><span :style="{ width: `${Math.min(100, (nodeGr(n) / 20) * 100)}%` }"></span></span>
+        <LiveGr :signal="s.id" :node="n.id" titled />
       </span>
     </div>
     <div v-else class="upper">
@@ -362,7 +356,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
       <span v-if="!s.chain.length" class="muted small">no processing</span>
       <span v-for="n in s.chain" :key="n.id" class="node" :class="{ bypassed: n.bypass }">
         <span class="nid">{{ n.id }}</span>
-        <span v-if="DYNAMICS.has(n.type)" class="gr" :title="`gain reduction ${nodeGr(n).toFixed(1)} dB`"><span :style="{ width: `${Math.min(100, (nodeGr(n) / 20) * 100)}%` }"></span></span>
+        <LiveGr v-if="DYNAMICS.has(n.type)" :signal="s.id" :node="n.id" titled />
       </span>
     </button>
 
@@ -385,29 +379,24 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
       <button v-if="!compact" class="btn sel" :class="selected ? '' : 'secondary'" :aria-pressed="selected" :aria-label="`${s.name} select`" title="select: the processing view edits it" @click="pickSignal(s.id, $event)">Sel</button>
     </div>
     <div :class="{ staterow: !compact }">
-    <button
-      v-if="auto !== undefined"
-      class="autogain small"
-      :class="{ off: myMember?.bypass, clickable: !!myAutomix && !compact }"
-      :title="autoTitle"
-      :aria-pressed="myAutomix ? !myMember?.bypass : undefined"
-      :aria-label="`${s.name} auto gain`"
-      :data-auto="Number.isFinite(auto) ? auto.toFixed(1) : '-inf'"
-      :style="automixColour ? { '--am': automixColour } : null"
-      @click="toggleAutomix"
-    >
-      <span class="gr"><span :style="{ width: `${Math.min(100, (-Math.max(auto, -30) / 30) * 100)}%` }"></span></span>
-      <span>{{ myMember?.bypass ? "off" : Number.isFinite(auto) ? fmtSigned(auto) : "−∞" }}</span>
-    </button>
+    <AutoGainChip
+      :signal="s.id"
+      :name="s.name"
+      :automix="myAutomix"
+      :bypass="!!myMember?.bypass"
+      :clickable="!!myAutomix && !compact"
+      :colour="automixColour"
+      @toggle="toggleAutomix"
+    />
     <div v-if="myVcas.length && !compact" class="vcachips muted small" :title="`VCAs: ${myVcas.map((v) => v.name).join(', ')}`">
       <span v-for="v in myVcas" :key="v.id" class="vcachip" :style="{ borderColor: v.colour || 'var(--border)' }">{{ v.name }}</span>
     </div>
     </div>
 
-    <StripMembers v-if="unfolded && canUnfold" :signal="s" :meters="meters" :scale="scale" :alignment="alignment" :colour="colour" :muted="s.mute || !!otherMute" />
+    <StripMembers v-if="unfolded && canUnfold" :signal="s" :scale="scale" :alignment="alignment" :colour="colour" :muted="s.mute || !!otherMute" />
     <div v-else class="faderrow">
       <VFader data-learn="fader" :value="s.fader_db" :label="`${s.name} fader`" :colour="colour" :ghost="compact ? null : vcaGhost" @change="(v) => patchSignal(s.id, { fader_db: v })" />
-      <Meter :signal="s.id" :values="meters" :channels="channels" :labels="labels" :scale="scale" :alignment="alignment" :marks="false" :muted="s.mute || !!otherMute" />
+      <Meter :signal="s.id" :channels="channels" :labels="labels" :scale="scale" :alignment="alignment" :marks="false" :muted="s.mute || !!otherMute" />
     </div>
     <div v-if="!compact" class="sfoot muted small" :title="`processing latency of ${s.name} at its post-fader point`">{{ latency ? `${latency.toFixed(2)} ms` : " " }}</div>
     <input

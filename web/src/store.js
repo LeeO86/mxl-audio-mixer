@@ -531,6 +531,25 @@ function onMessage(m) {
   else if (m.type === "analysis") live.analysis = m;
 }
 
+// The meters, the status and the analyser come many times a second and only their newest counts: they are
+// kept and shown once per screen frame. Shown one by one, a busy browser queued them, and a desk's fader
+// moves (mix pushes) waited behind them for up to a second. Other messages are shown at once. A hidden
+// page draws no frames: there they are shown at once too.
+const FRAMED = new Set(["meters", "status", "analysis"]);
+let framed = null;
+function later(m) {
+  if (!FRAMED.has(m.type) || document.hidden) return onMessage(m);
+  if (!framed) {
+    framed = {};
+    requestAnimationFrame(() => {
+      const ms = Object.values(framed);
+      framed = null;
+      ms.forEach(onMessage);
+    });
+  }
+  framed[m.type] = m;
+}
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(`${proto}//${location.host}/api/v1/events`);
@@ -544,7 +563,7 @@ function connect() {
   };
   socket.onmessage = (ev) => {
     try {
-      onMessage(JSON.parse(ev.data));
+      later(JSON.parse(ev.data));
     } catch {
       /* a broken frame is dropped; the next one replaces it */
     }

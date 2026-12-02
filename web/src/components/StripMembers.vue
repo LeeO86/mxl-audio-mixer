@@ -10,11 +10,10 @@ import MiniPot from "./MiniPot.vue";
 import VFader from "./VFader.vue";
 import { fmtSigned } from "../api.js";
 import { channelLabels, hasOffsets, memberChange, memberValue } from "../console.js";
-import { patchSignal } from "../store.js";
+import { live, patchSignal } from "../store.js";
 
 const props = defineProps({
   signal: { type: Object, required: true },
-  meters: { type: Object, default: null },
   scale: { type: String, default: "dbfs" },
   alignment: { type: Number, default: -18 },
   colour: { type: String, default: "" },
@@ -33,8 +32,12 @@ function change(ch, field, value) {
 }
 const toggleLink = () => patchSignal(s.value.id, { unlinked: linked.value });
 const resetOffsets = () => patchSignal(s.value.id, { members: [] });
-// One channel of the strip's meters.
-const meterOf = (ch) => props.meters && Object.fromEntries(Object.entries(props.meters).map(([k, v]) => [k, Array.isArray(v) ? [v[ch]] : v]));
+// One channel of the strip's live meters (read here, not in the strip: only the meters redraw at the
+// meter rate).
+const meterOf = (ch) => {
+  const m = live.meters[s.value.id];
+  return m ? Object.fromEntries(Object.entries(m).map(([k, v]) => [k, Array.isArray(v) ? [v[ch]] : v])) : null;
+};
 </script>
 
 <template>
