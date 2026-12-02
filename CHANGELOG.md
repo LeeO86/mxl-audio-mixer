@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 1.7.2
+## 1.7.2 (2026-12-02)
 
 - Fixed (1.7.1): the status was shown once per screen frame like the meters, so a status that was older than a change the UI makes at once (solo) could undo it for a moment, and in the UI tests a value typed into the processing view and confirmed with Tab was sometimes lost. The status is shown at once again (as in 1.7.0); only the meters and the analyser wait for the frame. The desk speed of 1.7.1 stays (lab: 127 ms median, 171 ms at most). `live17.mjs`'s desk-stream limit is 1500 ms (the full UI suite is heavier: 1.7.0 2.4–3.0 s, 1.7.2 about 1 s).
 
