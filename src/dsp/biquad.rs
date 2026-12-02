@@ -30,6 +30,24 @@ impl Coefficients {
         a2: 0.0,
     };
 
+    /// Blended with [`Self::IDENTITY`]: `share` 1 is these, 0 passes the
+    /// signal as it is. Stable in between: the stable (a1, a2) form a convex
+    /// set with (0, 0) in it.
+    pub fn toward_identity(&self, share: f64) -> Self {
+        if share >= 1.0 {
+            return *self;
+        }
+        let s = share.max(0.0);
+        let mix = |x: f64, id: f64| id + (x - id) * s;
+        Self {
+            b0: mix(self.b0, 1.0),
+            b1: mix(self.b1, 0.0),
+            b2: mix(self.b2, 0.0),
+            a1: mix(self.a1, 0.0),
+            a2: mix(self.a2, 0.0),
+        }
+    }
+
     fn normalise(b: [f64; 3], a: [f64; 3]) -> Self {
         Self {
             b0: b[0] / a[0],

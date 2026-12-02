@@ -1922,6 +1922,7 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
         }
     }
 
@@ -1941,6 +1942,7 @@ mod tests {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
@@ -2919,6 +2921,7 @@ mod tests {
                         q: 0.7,
                         gain_db: 6.0,
                         slope_db_per_oct: None,
+                        enabled: true,
                     }],
                 },
             },
@@ -3033,6 +3036,7 @@ mod tests {
         });
         m.buses.push(Bus {
             subgroup: true,
+            kind: None,
             fader_db: Db(-6.0206),
             ..bus("sub", Format::Stereo)
         });
@@ -4043,6 +4047,7 @@ mod tests {
                     q: 1.0,
                     gain_db: 6.0,
                     slope_db_per_oct: None,
+                    enabled: true,
                 }],
             },
         );

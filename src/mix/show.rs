@@ -48,6 +48,10 @@ pub struct SignalState {
     /// classes); absent before 1.6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<super::model::Member>>,
+    /// A strip's mic preamp (D6, recalled by the trim class); absent before
+    /// 1.7 (a recall leaves it then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preamp: Option<super::model::Preamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -156,6 +160,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: s.chain.iter().map(node_json).collect(),
                 surround: Some(s.surround.clone()),
                 members: Some(s.members.clone()),
+                preamp: Some(s.preamp),
             },
         );
     }
@@ -172,6 +177,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: b.chain.iter().map(node_json).collect(),
                 surround: None,
                 members: None,
+                preamp: None,
             },
         );
     }
@@ -188,6 +194,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: Vec::new(),
                 surround: None,
                 members: None,
+                preamp: None,
             },
         );
     }
@@ -325,6 +332,9 @@ pub fn recall(mix: &mut Mix, snap: &Snapshot, filter: &Filter) -> usize {
                 if p.len() == s.polarity.len() {
                     s.polarity = p.clone();
                 }
+            }
+            if let Some(p) = st.preamp {
+                s.preamp = p;
             }
         }
         if filter.class(Class::Fader) {
@@ -519,6 +529,7 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
         }
         };
         let mut m = Mix::default();
@@ -539,6 +550,7 @@ mod tests {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         });
@@ -555,6 +567,48 @@ mod tests {
             });
         }
         m
+    }
+
+    /// D6: the mic preamp is in a snapshot (trim class), not written while at
+    /// its default, and checked: whole dB, 0 to 70.
+    #[test]
+    fn preamp_is_stored_and_recalled() {
+        use super::super::model::Preamp;
+        let mut m = mix();
+        assert!(serde_json::to_value(&m.strips[0])
+            .unwrap()
+            .get("preamp")
+            .is_none());
+        m.strips[0].preamp = Preamp {
+            gain_db: 40.0,
+            phantom: true,
+        };
+        let json = serde_json::to_value(&m.strips[0]).unwrap();
+        assert_eq!(
+            json["preamp"],
+            serde_json::json!({"gain_db": 40.0, "phantom": true})
+        );
+        let snap = capture(&m, "p".into(), "P".into(), 0);
+        let mut r = m.clone();
+        r.strips[0].preamp = Preamp::default();
+        let fader_only = Filter {
+            classes: Some(vec![Class::Fader]),
+            ..Default::default()
+        };
+        recall(&mut r, &snap, &fader_only);
+        assert_eq!(r.strips[0].preamp, Preamp::default());
+        recall(&mut r, &snap, &Filter::default());
+        assert_eq!(r.strips[0].preamp, m.strips[0].preamp);
+        // A snapshot of 1.6 (no preamp) leaves it.
+        let mut old = snap.clone();
+        old.signals.get_mut("a").unwrap().preamp = None;
+        r.strips[0].preamp.gain_db = 10.0;
+        recall(&mut r, &old, &Filter::default());
+        assert_eq!(r.strips[0].preamp.gain_db, 10.0);
+        for bad in [71.0, -1.0, 20.5] {
+            r.strips[0].preamp.gain_db = bad;
+            assert!(r.validate(8, 48).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -104,7 +104,7 @@ function wheel(i, ev) {
     </g>
     <path v-for="(p, i) in each" :key="i" :d="p" class="band" />
     <path :d="total" class="resp" />
-    <g v-for="h in handles" :key="h.i" class="handle" :class="{ active: h.i === active }" @pointerdown="down(h.i, $event)" @dblclick="reset(h.i)" @wheel="wheel(h.i, $event)">
+    <g v-for="h in handles" :key="h.i" class="handle" :class="{ active: h.i === active, off: bands[h.i]?.enabled === false }" @pointerdown="down(h.i, $event)" @dblclick="reset(h.i)" @wheel="wheel(h.i, $event)">
       <circle :cx="h.cx" :cy="h.cy" r="10" :aria-label="`band ${h.i + 1}`"><title>drag: frequency and gain; wheel: Q; double-click: reset</title></circle>
       <text :x="h.cx" :y="h.cy + 4" text-anchor="middle" font-size="11" style="pointer-events: none">{{ h.i + 1 }}</text>
     </g>

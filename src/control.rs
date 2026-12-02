@@ -1195,8 +1195,9 @@ impl Control {
         if self.link.refuses() {
             return Err("the master is disconnected and local takeover is denied".into());
         }
-        // Whatever wrote the sends (API, recall, import, the link), a subgroup's
-        // keep what is heard (C12, D186).
+        // Every bus with its type (D1), then: whatever wrote the sends (API,
+        // recall, import, the link), a subgroup's keep what is heard (C12, D186).
+        next.settle_bus_types();
         next.lock_subgroup_sends();
         // Pre-1.6 direct outs become blocks of the strip's flow (C5).
         next.lift_direct_outs();
