@@ -88,7 +88,7 @@ impl DownmixSet {
     pub fn reference() -> Self {
         Self {
             id: "reference".into(),
-            name: "downmix.json".into(),
+            name: "Reference".into(),
             rules: Rules::Reference,
             normalise: false,
             matrices: Vec::new(),
@@ -241,6 +241,152 @@ pub fn matrix_db(set: &DownmixSet, src: Format, dst: Format) -> Vec<Vec<Db>> {
         .collect()
 }
 
+/// Every format, narrowest first.
+const FORMATS: [Format; 7] = [
+    Format::Mono,
+    Format::Stereo,
+    Format::Lcr,
+    Format::Surround51,
+    Format::Surround71,
+    Format::Surround514,
+    Format::Surround714,
+];
+
+/// A linear gain as a stored cell: off, or −60 to +10 dB.
+fn cell(g: f64) -> Db {
+    if g <= 0.0 {
+        Db::MINUS_INF
+    } else {
+        let db = (20.0 * g.log10()).clamp(-60.0, MAX_CELL_DB);
+        // Exactly −3 dB reads back as 1/√2 ([`gain`]): a gain of 10^(−3/20)
+        // (the −3 dB stereo-to-mono sum) is kept one step below it.
+        Db(if db == -3.0 {
+            f64::from_bits(db.to_bits() + 1)
+        } else {
+            db
+        })
+    }
+}
+
+/// Every pair a set maps, each with `matrix(src, dst)` (linear) stored as an
+/// edited matrix.
+fn baked(matrix: impl Fn(Format, Format) -> Vec<f64>) -> Vec<Matrix> {
+    let mut out = Vec::new();
+    for src in FORMATS {
+        for dst in FORMATS.into_iter().filter(|d| applies(src, *d)) {
+            let m = matrix(src, dst);
+            out.push(Matrix {
+                from: src,
+                to: dst,
+                gains_db: m
+                    .chunks(src.channels())
+                    .map(|row| row.iter().map(|g| cell(*g)).collect())
+                    .collect(),
+            });
+        }
+    }
+    out
+}
+
+/// The name of a parametric down-mix made a preset.
+fn parametric_name(d: &super::format::Downmix) -> String {
+    if d.is_default() {
+        return "BS.775".into();
+    }
+    let level = |db: Db| {
+        if db == Db::MINUS_INF {
+            "off".to_string()
+        } else {
+            format!("{} dB", db.0)
+        }
+    };
+    format!(
+        "Centre {}, surrounds {}, LFE {}{}",
+        level(d.centre_db),
+        level(d.surround_db),
+        level(d.lfe_db),
+        if d.normalise { ", normalised" } else { "" }
+    )
+}
+
+/// C8 (1.7.0): every down-mix is a named preset, the mix's default one of
+/// them, and a bus, monitor or direct out picks another or none (the
+/// default). What older shows hold is turned into presets that sound the
+/// same:
+///
+/// - a mix without a default (its parametric BS.775 levels, a show of 1.5)
+///   gets those levels as a preset, made its default;
+/// - a bus or monitor with its own parametric levels (and no preset) gets a
+///   preset of them (one per distinct set of levels);
+/// - a preset that starts from the "surrounds to sides" rules or normalises
+///   gets every matrix stored, from the reference rules without
+///   normalisation (the options are gone from the UI);
+/// - a preset named after the `downmix.json` file is named "Reference".
+///
+/// The parametric levels stay in the show file (1.5.1 reads them after a
+/// rollback); this version no longer uses them where a preset is set.
+/// Returns whether anything changed.
+pub fn to_presets(mix: &mut super::Mix) -> bool {
+    use super::format::{width_matrix_f64, Downmix, Laws};
+    let mut changed = false;
+    for set in &mut mix.settings.downmixes {
+        if set.rules != Rules::Reference || set.normalise {
+            let edited = set.clone();
+            set.matrices = baked(|a, b| edited.matrix(a, b));
+            set.rules = Rules::Reference;
+            set.normalise = false;
+            changed = true;
+        }
+        if set.name.contains("downmix.json") {
+            set.name = set.name.replace("downmix.json", "Reference");
+            changed = true;
+        }
+    }
+    let base = Laws {
+        pan: mix.settings.pan_law_db,
+        mono_sum: mix.settings.mono_sum_db,
+        ..Laws::default()
+    };
+    let mut made: Vec<(Downmix, String)> = Vec::new();
+    let sets = &mut mix.settings.downmixes;
+    let mut preset = |d: Downmix| -> String {
+        if let Some((_, id)) = made.iter().find(|(m, _)| *m == d) {
+            return id.clone();
+        }
+        let id = std::iter::once("parametric".to_string())
+            .chain((2..).map(|n| format!("parametric-{n}")))
+            .find(|id| sets.iter().all(|s| &s.id != id))
+            .expect("a free id");
+        let laws = base.with_downmix(Some(d));
+        sets.push(DownmixSet {
+            id: id.clone(),
+            name: parametric_name(&d),
+            rules: Rules::Reference,
+            normalise: false,
+            matrices: baked(|a, b| width_matrix_f64(a, b, &laws)),
+        });
+        made.push((d, id.clone()));
+        id
+    };
+    if mix.settings.downmix_set.is_none() {
+        mix.settings.downmix_set = Some(preset(mix.settings.downmix));
+        changed = true;
+    }
+    for b in &mut mix.buses {
+        if let (Some(d), None) = (b.downmix, &b.downmix_set) {
+            b.downmix_set = Some(preset(d));
+            changed = true;
+        }
+    }
+    for m in &mut mix.control_room.monitors {
+        if let (Some(d), None) = (m.downmix, &m.downmix_set) {
+            m.downmix_set = Some(preset(d));
+            changed = true;
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +462,79 @@ mod tests {
         assert!(!applies(Format::Stereo, Format::Surround51));
         assert!(!applies(Format::Stereo, Format::Mono));
         assert!(applies(Format::Surround51, Format::Surround71));
+    }
+
+    /// C8 (1.7.0): what an older show holds becomes presets that sound the
+    /// same, for every pair of formats; once.
+    #[test]
+    fn older_down_mixes_become_presets_that_sound_the_same() {
+        use crate::mix::format::{width_matrix, Downmix};
+        use crate::mix::model::tests::{bus, strip};
+        let mut m = crate::mix::Mix::default();
+        m.strips.push(strip("film", Format::Surround714));
+        m.settings.downmix = Downmix {
+            centre_db: Db(-6.0),
+            lfe_db: Db(0.0),
+            normalise: true,
+            ..Downmix::default()
+        };
+        m.buses.push(bus("mix", Format::Stereo));
+        m.buses.push(bus("own", Format::Stereo));
+        m.buses.push(bus("same", Format::Stereo));
+        m.buses.push(bus("side", Format::Surround71));
+        m.buses[1].downmix = Some(Downmix {
+            surround_db: Db(-9.0),
+            ..Downmix::default()
+        });
+        m.buses[2].downmix = m.buses[1].downmix;
+        m.settings.downmixes.push(DownmixSet {
+            id: "sts".into(),
+            name: "downmix.json, surrounds to sides 2".into(),
+            rules: Rules::SurroundToSide,
+            normalise: true,
+            matrices: Vec::new(),
+        });
+        m.buses[3].downmix_set = Some("sts".into());
+        assert_eq!(m.validate(1, 48), Ok(()));
+        let all = |m: &crate::mix::Mix| -> Vec<Vec<f32>> {
+            let mut out = Vec::new();
+            for id in ["mix", "own", "same", "side"] {
+                let laws = m.laws_into(id);
+                for a in FORMATS {
+                    for b in FORMATS {
+                        out.push(width_matrix(a, b, &laws));
+                    }
+                }
+            }
+            out
+        };
+        let before = all(&m);
+        assert!(to_presets(&mut m));
+        assert_eq!(m.validate(1, 48), Ok(()));
+        let after = all(&m);
+        for (x, y) in before.iter().zip(&after) {
+            for (a, b) in x.iter().zip(y) {
+                assert!((a - b).abs() < 1e-6, "{x:?} {y:?}");
+            }
+        }
+        // The mix's levels are its default preset, the two equal bus levels one
+        // preset, the rules and normalisation stored as matrices.
+        let ids: Vec<&str> = m.settings.downmixes.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["sts", "parametric", "parametric-2"]);
+        assert_eq!(m.settings.downmix_set.as_deref(), Some("parametric"));
+        assert_eq!(m.buses[1].downmix_set.as_deref(), Some("parametric-2"));
+        assert_eq!(m.buses[2].downmix_set.as_deref(), Some("parametric-2"));
+        let sts = &m.settings.downmixes[0];
+        assert!(sts.rules == Rules::Reference && !sts.normalise);
+        assert_eq!(sts.name, "Reference, surrounds to sides 2");
+        assert_eq!(
+            m.settings.downmixes[1].name,
+            "Centre -6 dB, surrounds -3 dB, LFE 0 dB, normalised"
+        );
+        assert!(!to_presets(&mut m), "once");
+        // A fresh show: the reference, nothing to do.
+        let mut fresh = crate::mix::Mix::fresh();
+        assert!(!to_presets(&mut fresh));
+        assert_eq!(fresh.settings.downmixes[0].name, "Reference");
     }
 }

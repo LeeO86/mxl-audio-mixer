@@ -62,20 +62,40 @@ pub fn change_format(mix: &mut Mix, id: &str, format: Format) -> Result<Vec<Stri
         }
     }
     // A published signal keeps its flow's layout: downstream receivers go on
-    // reading the same channels (the output maps the new format into it).
+    // reading the same channels (the output maps the new format into it). A
+    // direct out is never wider than its strip (C3, 1.7.0): on a narrower
+    // strip it follows the strip.
+    let keep = old.channels() <= format.channels();
+    let new = format;
     let direct = mix
         .strips
         .iter_mut()
         .filter(|s| s.id == id)
         .flat_map(|s| s.chain.iter_mut())
         .filter_map(|p| match &mut p.kind {
-            ProcKind::DirectOut { format, .. } if format.is_none() => Some(format),
+            ProcKind::DirectOut { format, .. } => Some(format),
             _ => None,
         });
     let mut kept = false;
+    let mut narrowed = false;
     for f in direct {
-        *f = Some(old);
-        kept = true;
+        match f {
+            None if keep => {
+                *f = Some(old);
+                kept = true;
+            }
+            Some(w) if w.channels() > new.channels() => {
+                *f = None;
+                narrowed = true;
+            }
+            _ => {}
+        }
+    }
+    if narrowed {
+        notes.push(format!(
+            "direct outs wider than {} follow the strip (a direct out is not wider than its strip)",
+            super::compile::format_name(new)
+        ));
     }
     if kept {
         notes.push(format!(
@@ -164,6 +184,7 @@ mod tests {
         Proc {
             id: id.into(),
             bypass: false,
+            branch: None,
             kind,
         }
     }

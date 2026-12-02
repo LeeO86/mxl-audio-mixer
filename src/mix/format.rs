@@ -306,12 +306,20 @@ fn db_to_gain(db: f64) -> f64 {
 /// down-mix from 3.0 or wider into fewer channels is scaled so that its largest
 /// row sum is unity.
 pub fn width_matrix(src: Format, dst: Format, laws: &Laws) -> Vec<f32> {
+    width_matrix_f64(src, dst, laws)
+        .into_iter()
+        .map(|g| g as f32)
+        .collect()
+}
+
+/// [`width_matrix`] in full precision (C8: a parametric down-mix made a preset).
+pub fn width_matrix_f64(src: Format, dst: Format, laws: &Laws) -> Vec<f64> {
     if let Some(set) = laws
         .set
         .as_ref()
         .filter(|_| super::downmix::applies(src, dst))
     {
-        return set.matrix(src, dst).into_iter().map(|g| g as f32).collect();
+        return set.matrix(src, dst);
     }
     let columns = src.channels();
     let mut m = vec![0f64; dst.channels() * columns];
@@ -327,7 +335,7 @@ pub fn width_matrix(src: Format, dst: Format, laws: &Laws) -> Vec<f32> {
             m.iter_mut().for_each(|g| *g /= most);
         }
     }
-    m.into_iter().map(|g| g as f32).collect()
+    m
 }
 
 /// A down-mix level as a gain: −3 dB is 1/√2 exactly (BS.775's 0.7071), as in 1.3.

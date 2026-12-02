@@ -510,6 +510,7 @@ mod tests {
             )
             .unwrap(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -532,6 +533,7 @@ mod tests {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,

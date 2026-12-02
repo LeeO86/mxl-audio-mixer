@@ -1200,6 +1200,12 @@ impl Control {
         next.lock_subgroup_sends();
         // Pre-1.6 direct outs become blocks of the strip's flow (C5).
         next.lift_direct_outs();
+        // Every down-mix a named preset (C8, 1.7.0), sounding as before.
+        if crate::mix::downmix::to_presets(&mut next) {
+            tracing::info!("down-mix levels of an older show made presets (C8)");
+        }
+        // A meter whose point is gone reads at its default point (C7).
+        next.fit_meter_taps();
         next.validate_except_logic(self.input_count, self.block)?;
         // An input routed to an own output flow must not come to carry itself (D1).
         for (i, route) in self.inputs.routes().iter().enumerate() {
