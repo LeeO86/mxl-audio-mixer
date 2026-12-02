@@ -2070,10 +2070,15 @@ impl Mix {
         self.remove_from_layouts(id);
     }
 
-    /// Take `id` (a signal or VCA) out of every layout page.
+    /// Take `id` (a signal or VCA) out of every layout page: its place stays,
+    /// empty, so the others do not move (D5).
     pub fn remove_from_layouts(&mut self, id: &str) {
         for p in self.layouts.iter_mut().flat_map(|l| l.pages.iter_mut()) {
-            p.signals.retain(|s| s != id);
+            for s in &mut p.signals {
+                if s.as_deref() == Some(id) {
+                    *s = None;
+                }
+            }
         }
     }
 }
@@ -2616,7 +2621,8 @@ pub(crate) mod tests {
         assert_eq!(mix.sends.len(), 1);
         assert_eq!(mix.vcas[0].members, ["gtr"]);
         assert!(mix.mute_groups[0].members.is_empty());
-        assert_eq!(mix.layouts[0].pages[0].signals, ["main"]);
+        // Its place in the bank stays, empty (D5).
+        assert_eq!(mix.layouts[0].pages[0].signals, [None, Some("main".into())]);
         assert_eq!(mix.control_room.monitors[0].source, None);
         assert_eq!(mix.control_room.sources.len(), 1, "main stays");
         assert_eq!(mix.control_room.talkback.destinations[0].return_feed, None);

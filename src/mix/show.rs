@@ -20,7 +20,18 @@ pub struct Layout {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub name: String,
-    pub signals: Vec<String>,
+    /// The bank's places in order: a strip, bus or VCA id, or `None` for an
+    /// empty place (D5, 1.7.0; `null`, or a text starting with ':' such as
+    /// ":blank", which is read as empty).
+    #[serde(deserialize_with = "slots")]
+    pub signals: Vec<Option<String>>,
+}
+
+fn slots<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Option<String>>, D::Error> {
+    let v: Vec<Option<String>> = Deserialize::deserialize(d)?;
+    Ok(v.into_iter()
+        .map(|s| s.filter(|s| !s.starts_with(':')))
+        .collect())
 }
 
 /// One signal's parameters in a snapshot.
@@ -48,10 +59,10 @@ pub struct SignalState {
     /// classes); absent before 1.6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<super::model::Member>>,
-    /// A strip's mic preamp (D6, recalled by the trim class); absent before
-    /// 1.7 (a recall leaves it then).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preamp: Option<super::model::Preamp>,
+    /// A strip's mic preamp (D6, recalled by the trim class); written when
+    /// not the default (0 dB, off), as every strip had before 1.7.
+    #[serde(default, skip_serializing_if = "super::model::Preamp::is_default")]
+    pub preamp: super::model::Preamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,7 +171,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: s.chain.iter().map(node_json).collect(),
                 surround: Some(s.surround.clone()),
                 members: Some(s.members.clone()),
-                preamp: Some(s.preamp),
+                preamp: s.preamp,
             },
         );
     }
@@ -177,7 +188,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: b.chain.iter().map(node_json).collect(),
                 surround: None,
                 members: None,
-                preamp: None,
+                preamp: Default::default(),
             },
         );
     }
@@ -194,7 +205,7 @@ pub fn capture(mix: &Mix, id: String, name: String, time: u64) -> Snapshot {
                 chain: Vec::new(),
                 surround: None,
                 members: None,
-                preamp: None,
+                preamp: Default::default(),
             },
         );
     }
@@ -333,9 +344,7 @@ pub fn recall(mix: &mut Mix, snap: &Snapshot, filter: &Filter) -> usize {
                     s.polarity = p.clone();
                 }
             }
-            if let Some(p) = st.preamp {
-                s.preamp = p;
-            }
+            s.preamp = st.preamp;
         }
         if filter.class(Class::Fader) {
             s.fader_db = st.fader_db;
@@ -462,7 +471,7 @@ pub fn validate(mix: &Mix) -> Result<(), String> {
                     l.name
                 ));
             }
-            for s in &p.signals {
+            for s in p.signals.iter().flatten() {
                 if mix.kind(s).is_none() && mix.vca(s).is_none() {
                     return Err(format!(
                         "layout {} page {}: signal or VCA {s} does not exist",
@@ -599,12 +608,14 @@ mod tests {
         assert_eq!(r.strips[0].preamp, Preamp::default());
         recall(&mut r, &snap, &Filter::default());
         assert_eq!(r.strips[0].preamp, m.strips[0].preamp);
-        // A snapshot of 1.6 (no preamp) leaves it.
-        let mut old = snap.clone();
-        old.signals.get_mut("a").unwrap().preamp = None;
-        r.strips[0].preamp.gain_db = 10.0;
+        // Not written at its default; a snapshot without it (1.6) recalls 0 dB, off.
+        let old = capture(&mix(), "o".into(), "O".into(), 0);
+        assert!(serde_json::to_value(&old.signals["a"])
+            .unwrap()
+            .get("preamp")
+            .is_none());
         recall(&mut r, &old, &Filter::default());
-        assert_eq!(r.strips[0].preamp.gain_db, 10.0);
+        assert_eq!(r.strips[0].preamp, Preamp::default());
         for bad in [71.0, -1.0, 20.5] {
             r.strips[0].preamp.gain_db = bad;
             assert!(r.validate(8, 48).is_err(), "{bad}");
@@ -670,11 +681,11 @@ mod tests {
             name: "Main".into(),
             pages: vec![Page {
                 name: "Talent".into(),
-                signals: vec!["b".into(), "a".into(), "main".into()],
+                signals: vec![Some("b".into()), Some("a".into()), Some("main".into())],
             }],
         });
         assert_eq!(validate(&m), Ok(()));
-        m.layouts[0].pages[0].signals.push("nope".into());
+        m.layouts[0].pages[0].signals.push(Some("nope".into()));
         assert!(validate(&m).unwrap_err().contains("nope"));
     }
 

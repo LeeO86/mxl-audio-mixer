@@ -579,6 +579,7 @@ nav .tabtools .seg button { padding: .25rem .55rem; font-size: .78rem; }
 .slot.lifted { opacity: .5; }
 .slot.over { box-shadow: -3px 0 0 var(--accent); }
 .strip.placeholder { border-style: dashed; justify-content: flex-start; min-height: 12rem; }
+.strip.placeholder.gap { background: transparent; opacity: 0.5; align-self: stretch; }
 .strip.placeholder .shead { display: flex; flex-direction: column; align-items: flex-start; gap: .4rem; }
 .selinfo { font-size: .85rem; }
 /* The strip and bus menu as a dialog (B10). */
@@ -611,3 +612,4 @@ nav .tabtools .seg button { padding: .25rem .55rem; font-size: .78rem; }
 /* +48 V (D6): clearly lit when on. */
 .btn.phantom { background: transparent; color: var(--muted); border: 1px solid var(--border); }
 .btn.phantom.on { background: var(--bad); color: #fff; border-color: var(--bad); box-shadow: 0 0 6px var(--bad); }
+.viewitem.k-empty, .btn.k-empty { border: 1px dashed var(--border); background: transparent; color: var(--muted); }

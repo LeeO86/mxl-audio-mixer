@@ -1149,7 +1149,11 @@ mod tests {
         assert!(!p.bypass);
         assert_eq!(p.kind.type_name(), "eq");
         assert_eq!(validate(std::slice::from_ref(&p)), Ok(()));
-        assert_eq!(p.values(), vec![1.0, 1000.0, 1.0, 3.0]);
+        assert_eq!(
+            p.values(),
+            vec![1.0, 1000.0, 1.0, 3.0, 1.0],
+            "wet, the band, its on (D2)"
+        );
         let back = serde_json::to_value(&p).unwrap();
         assert_eq!(back["type"], "eq");
         assert_eq!(back["bands"][0]["type"], "bell");

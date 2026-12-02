@@ -60,6 +60,29 @@ export function select(id) {
   store("selected", id);
   // The processing of a strip outside the multi-selection: that strip alone (B1).
   if (id && !selection.ids.includes(id)) setSelection([id], id);
+  // Following the hardware (D4): this browser's pick is the shared selection too.
+  if (follow.on && (id || null) !== follow.shared) {
+    follow.shared = id || null;
+    act(() => api.put("/api/v1/selection", { signal: id || null }));
+  }
+}
+
+// ---- the shared selection (1.7.0 D4) --------------------------------------------------------
+// One selected strip or bus per mix, for every client and a desk (GET/PUT /api/v1/selection, the
+// "selection" event). With "Web UI follows hardware" (default on) this browser shows it and sends its own
+// picks; off, it keeps its own selection.
+export const follow = reactive({ on: stored("followHardware", "1") === "1", shared: null });
+function showShared(id) {
+  follow.shared = id ?? null;
+  if (!follow.on || (id || "") === live.selected) return;
+  live.selected = id || "";
+  store("selected", live.selected);
+  setSelection(id ? [id] : [], id || "");
+}
+export function setFollow(on) {
+  follow.on = on;
+  store("followHardware", on ? "1" : "0");
+  if (on) showShared(follow.shared);
 }
 
 // ---- the multi-selection (1.6.0 B1) --------------------------------------------------------
@@ -87,7 +110,11 @@ export function pickSignal(id, e = {}) {
   if (r.ids.includes(id)) select(id);
   else if (live.selected === id) select(r.ids[r.ids.length - 1] || "");
 }
-export const clearSelection = () => setSelection(live.selected ? [live.selected] : []);
+/** Nothing selected (D4): also the shared selection while following the hardware. */
+export function clearSelection() {
+  setSelection([], "");
+  select("");
+}
 /** The signals a change of `id` applies to: the selection when `id` is one of several selected, else `id`. */
 export function linkedWith(id) {
   const ids = selection.ids.filter((x) => signalOf(x));
@@ -506,7 +533,8 @@ function onMessage(m) {
     live.autoDb = m.auto_db || {};
     live.autolevels = m.autolevels || {};
     live.duckControl = m.ducks || {};
-  } else if (m.type === "analysis") live.analysis = m;
+  } else if (m.type === "selection") showShared(m.signal);
+  else if (m.type === "analysis") live.analysis = m;
 }
 
 function connect() {

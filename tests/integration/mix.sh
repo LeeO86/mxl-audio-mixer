@@ -112,8 +112,22 @@ minus=$(api POST /api/v1/operations/mix-minus '{"of": "main", "without": ["music
 [[ "$(json "$WEB/api/v1/buses/$minus" "d['type']")" == minus ]] || fail "a mix-minus is not type minus"
 api PATCH /api/v1/buses/sub '{"subgroup": true}' >/dev/null
 [[ "$(json "$WEB/api/v1/buses/sub" "d['type']")" == subgroup ]] || fail "subgroup true did not set type subgroup"
+# The shared selection (D4) and empty bank places (D5): a deleted signal leaves
+# the selection and its place in a bank empty.
+[[ "$(json "$WEB/api/v1/selection" "d['signal']")" == None ]] || fail "something selected at the start"
+api PUT /api/v1/selection '{"signal": "mtx"}' >/dev/null
+[[ "$(json "$WEB/api/v1/selection" "d['signal']")" == mtx ]] || fail "selection not taken"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' "$WEB/api/v1/selection" -d '{"signal": "nope"}')
+[[ "$code" == 404 ]] || fail "selecting an unknown signal answered $code"
+api PUT /api/v1/layouts '[{"name": "Desk", "pages": [{"name": "1", "signals": ["vox", null, ":blank", "mtx", "main"]}]}]' >/dev/null
+[[ "$(json "$WEB/api/v1/mix" "d['layouts'][0]['pages'][0]['signals']")" == "['vox', None, None, 'mtx', 'main']" ]] || fail "empty places not kept"
 curl -fsS -X DELETE "$WEB/api/v1/buses/$minus"
 curl -fsS -X DELETE "$WEB/api/v1/buses/mtx"
+[[ "$(json "$WEB/api/v1/selection" "d['signal']")" == None ]] || fail "the deleted bus is still selected"
+[[ "$(json "$WEB/api/v1/mix" "d['layouts'][0]['pages'][0]['signals']")" == "['vox', None, None, None, 'main']" ]] || fail "the deleted bus's place moved the others"
+api PUT /api/v1/selection '{"signal": null}' >/dev/null
+api PUT /api/v1/layouts '[]' >/dev/null
+pass "selection: null at the start, set, unknown 404, cleared when the signal goes; bank places: null and ':blank' kept empty, a deleted bus leaves an empty place"
 pass "bus types: subgroup flag = type subgroup, aux routes freely (send level), matrix fed by an aux, mix-minus operation = type minus, unknown type 400"
 
 # Deleting a bus (C9) takes its sends, VCA membership and layout place with it;

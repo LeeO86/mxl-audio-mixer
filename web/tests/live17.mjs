@@ -4,6 +4,9 @@
 // measured, next to the time the mix event reached its WebSocket. Before 1.7.0 every status push redrew
 // every strip: 0.5–2 s here.
 //
+// Then the other 1.7.0 D items in the browser: the shared selection (D4), empty bank places (D5), the
+// bus type (D1), an EQ band off (D2) and the mic preamp (D6), with screenshots.
+//
 // node web/tests/live17.mjs <http base> <out dir> [rounds]
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
@@ -21,13 +24,27 @@ const call = (method, path, body) =>
     if (!r.ok) throw new Error(`${method} ${path}: HTTP ${r.status}`);
   });
 const patch = (path, body) => call("PATCH", path, body);
+const get = (path) => fetch(base + path).then((r) => r.json());
+async function until(what, fn, ms = 3000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    last = await fn();
+    if (last) return last;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`timed out: ${what} (last: ${JSON.stringify(last)})`);
+}
 
 // Every mix event's arrival time (performance.now) and the strip's fader in it.
 const hook = (id) => {
-  // Every strip on one bank, so all of them are drawn.
-  localStorage.setItem("mxl-audio-mixer.console.bank", "64");
-  localStorage.setItem("mxl-audio-mixer.console.page", "0");
-  localStorage.setItem("mxl-audio-mixer.console.view", "all");
+  // Every strip on one bank, so all of them are drawn (once: a reload keeps what the test chose).
+  if (!sessionStorage.getItem("live17")) {
+    sessionStorage.setItem("live17", "1");
+    localStorage.setItem("mxl-audio-mixer.console.bank", "64");
+    localStorage.setItem("mxl-audio-mixer.console.page", "0");
+    localStorage.setItem("mxl-audio-mixer.console.view", "all");
+  }
   const Real = window.WebSocket;
   window.__mixes = [];
   window.WebSocket = class extends Real {
@@ -100,6 +117,79 @@ try {
   await watcher.screenshot({ path: `${out}/live17-watcher.png` });
   if (result.fader_shown_ms.p95 > LIMIT_MS) throw new Error(`the other browser shows an API change after ${result.fader_shown_ms.p95} ms (p95), limit ${LIMIT_MS} ms`);
   pass(`an API fader change shows in the other browser within ${result.fader_shown_ms.p95} ms (p95, limit ${LIMIT_MS} ms)`);
+
+  // D4: one selection for every client and the desk; "Web UI follows hardware" off keeps its own.
+  const [a, b] = pages;
+  const sel = (p, id) => p.locator(`[data-signal="${id}"] .btn.sel`);
+  await sel(a, "d3-2").click();
+  await until("d3-2 shared", async () => (await get("/api/v1/selection")).signal === "d3-2");
+  await sel(b, "d3-2").and(b.locator('[aria-pressed="true"]')).waitFor({ timeout: 3000 });
+  await call("PUT", "/api/v1/selection", { signal: "d3-3" });
+  await sel(a, "d3-3").and(a.locator('[aria-pressed="true"]')).waitFor({ timeout: 3000 });
+  await b.locator("[data-follow-hardware] input").uncheck();
+  await sel(b, "d3-5").click();
+  await call("PUT", "/api/v1/selection", { signal: "d3-4" });
+  await sel(a, "d3-4").and(a.locator('[aria-pressed="true"]')).waitFor({ timeout: 3000 });
+  await b.waitForTimeout(300);
+  if ((await sel(b, "d3-5").getAttribute("aria-pressed")) !== "true") throw new Error("not following, b lost its own selection");
+  if ((await get("/api/v1/selection")).signal !== "d3-4") throw new Error("not following, b changed the shared selection");
+  await a.locator("[data-selection] button", { hasText: "Clear" }).click();
+  await until("nothing selected", async () => (await get("/api/v1/selection")).signal === null);
+  if ((await a.locator(".btn.sel[aria-pressed=true]").count()) !== 0) throw new Error("Clear left a strip selected");
+  await a.screenshot({ path: `${out}/amx17-D4-follow.png` });
+  pass("D4: a pick is shared (API and other browser), an API selection shows, follow off keeps its own, Clear selects nothing");
+
+  // D5: empty places in a view's bank stay gaps; a deleted strip leaves its place empty.
+  await call("PUT", "/api/v1/layouts", [{ name: "Desk", pages: [{ name: "1", signals: ["d3-1", null, ":blank", "d3-6", "d3-7"] }] }]);
+  await a.evaluate(() => localStorage.setItem("mxl-audio-mixer.console.view", "Desk"));
+  await a.reload();
+  await a.locator('[data-signal="d3-7"]').waitFor();
+  if ((await a.locator(".slot [data-gap]").count()) !== 2) throw new Error("not 2 gaps in the bank");
+  await call("DELETE", "/api/v1/strips/d3-6");
+  await until("d3-6 gone, 3 gaps", async () => (await a.locator(".slot [data-gap]").count()) === 3);
+  const slots = await a.locator(".strips .slot").evaluateAll((els) => els.map((e) => e.dataset.slot));
+  if (slots[4] !== "d3-7") throw new Error(`d3-7 moved: ${slots}`);
+  await a.screenshot({ path: `${out}/amx17-D5-gaps.png` });
+  await a.locator("[data-edit-views]").click();
+  await a.locator(".viewitem.k-empty").first().waitFor();
+  await a.locator("[data-put=':empty']").waitFor();
+  await a.screenshot({ path: `${out}/amx17-D5-views.png` });
+  await a.locator(".modal .btn", { hasText: "Cancel" }).click();
+  pass("D5: null and ':blank' are gaps on the console, a deleted strip leaves a gap (the next strip stays), Empty in the view editor");
+  await a.evaluate(() => localStorage.setItem("mxl-audio-mixer.console.view", "all"));
+  await call("PUT", "/api/v1/layouts", []);
+  await call("POST", "/api/v1/strips", { id: "d3-6", name: "D3 6", format: "mono" });
+
+  // D6: the mic preamp at the top of the strip (stored only); D1: the bus type; D2: a band off.
+  await a.reload();
+  await a.locator('[data-signal="d3-1"]').waitFor();
+  await a.locator('[aria-label="D3 1 +48V"]').click();
+  await until("phantom on", async () => (await get("/api/v1/strips/d3-1")).preamp?.phantom === true);
+  await a.locator('[aria-label="D3 1 +48V"].on').waitFor();
+  await patch("/api/v1/strips/d3-1", { preamp: { gain_db: 42 } });
+  await until("preamp 42 dB, phantom kept", async () => {
+    const p = (await get("/api/v1/strips/d3-1")).preamp;
+    return p?.gain_db === 42 && p.phantom;
+  });
+  await a.locator('[data-signal="d3-1"] .shead').screenshot({ path: `${out}/amx17-D6-preamp-head.png` });
+  await a.locator('[data-signal="d3-1"]').screenshot({ path: `${out}/amx17-D6-preamp.png` });
+  pass("D6: +48V lights and is stored, the gain set by API keeps it");
+  await a.locator('[data-signal="d3-a"] .sicon.gear').click();
+  await a.locator('select[aria-label="Bus type"]').selectOption("aux");
+  await until("d3-a type aux", async () => (await get("/api/v1/buses/d3-a")).type === "aux");
+  await a.screenshot({ path: `${out}/amx17-D1-type.png` });
+  await a.evaluate(() => (location.hash = "console"));
+  await a.locator('[data-signal="d3-a"] .sfmt .sub', { hasText: "AUX" }).waitFor();
+  await a.locator('[data-signal="d3-a"]').screenshot({ path: `${out}/amx17-D1-type-strip.png` });
+  pass("D1: the bus type set in its settings, AUX on the strip");
+  await patch("/api/v1/strips/d3-1", { chain: [{ id: "eq", type: "eq", bands: [{ type: "bell", freq_hz: 1000, q: 1, gain_db: 6 }, { type: "high-pass", freq_hz: 80, q: 0.7, gain_db: 0, slope_db_per_oct: 12 }] }] });
+  await a.locator('[data-signal="d3-1"] .sicon.gear').click();
+  await a.locator('[aria-label="band 1 on"]').click();
+  await until("band 1 off", async () => (await get("/api/v1/strips/d3-1")).chain[0].bands[0].enabled === false);
+  await a.locator(".bandtabs .bandoff").waitFor();
+  await a.screenshot({ path: `${out}/amx17-D2-band-off.png` });
+  pass("D2: a band switched off in the editor (enabled false on the API), shown off");
+  await call("PUT", "/api/v1/selection", { signal: null });
 } finally {
   await browser.close();
   for (let i = 1; i <= EXTRA; i++) await call("DELETE", `/api/v1/strips/d3-${i}`);

@@ -58,12 +58,16 @@ keeps its offset from the start of the move, also over the end of the travel; a
 frequency, Q, ratio or time by the same factor; an EQ band added or taken out only
 that band; −∞ counts as −80 dB), mute, PFL/AFL, a bypass or a choice is set the same on all, pan and the
 name stay on the strip (also the surround panner); the menu's actions and the Processing view's (add, move,
-delete a node) run on all selected. The selection is per browser. The strip's grip
+delete a node) run on all selected. "Clear" selects nothing. 1.7.0: the selected strip is shared
+with every client and a desk (`/api/v1/selection`) while "Web UI follows hardware" (in the
+console's toolbar, on by default) is on; off, the browser keeps its own selection. The strip's grip
 (the bar on top) moves it: drag it onto another strip or bus, or focus it and use
 the arrow keys; the order of strips and buses is the show's (every operator sees
 it), in a custom view the view's. The view and bank choice sit beside the tabs:
 "All strips", "Inputs" (only strips), "Buses" (only buses) and the show's custom
-views ("Edit views…": banks of strips, VCAs and buses in any order). A stereo or
+views ("Edit views…": banks of strips, VCAs and buses in any order; 1.7.0: a new bank starts as
+empty places, as many as the strips per bank, filled by a click or by dragging an item onto one;
+"Empty" adds a gap, which the console keeps as a gap). A stereo or
 wider strip shows its first channel's source; a click opens every channel's source
 side by side. Its patch is linked by default: choose the first channel and the
 others follow in order on the same input (untick "Link" in that dialog to choose
@@ -72,6 +76,9 @@ every strip's direct out and every virtual output (1.6.0); an entry that would c
 a feedback loop is greyed out, and the server refuses one with the loop in the
 message. "Sel" beside Mute selects the strip as a click on it does. Wider strips have one
 polarity button that opens a toggle per channel and shows how many are inverted.
+Input strips show "Mic" (the mic preamp gain) above Trim and "+48V" (red when on) beside the
+polarity: stored only (1.7.0, `preamp` below). A bus's settings (Processing) choose its type; the
+strip shows SUB, AUX, MTX or N-1. An EQ band has an On/Off button; an off band is crossed out.
 The auto-mixes dialog shows every strip as a tile. A strip in an auto-mix carries
 the auto-mix's colour mark in its format row, and a click on its auto-mix meter
 takes it out of the sharing (grey, 0 dB) and back. A strip under VCAs shows a
@@ -606,7 +613,11 @@ an id gets `strip-<n>` or `bus-<n>`.
   `patch_exact`, which 1.6 puts back from its own file (1.5.1 drops it when it saves). `trim_db` ±42, `fader_db` `"-inf"` … +15, `pan` −1 … +1 (mono:
   position; stereo and wider: balance of the left and right channels), `width` 0 … 2
   (stereo; 1 unchanged), `loudness` (measure it). A mono strip is stereo after its
-  panner.
+  panner. `preamp` (1.7.0, left out at its default): `{"gain_db": 0 … 70 (whole dB), "phantom": false}`,
+  the mic preamp of the strip's source and its +48 V. **Stored only:** the mixer neither applies it
+  nor sends it anywhere (later mapped to stageboxes, OSC / IS-12); the strip's own gain stays
+  `trim_db`. A PATCH merges (`{"preamp": {"phantom": true}}` keeps the gain); snapshots recall it
+  with the trim class.
   - `surround` (1.6.0, left out while empty): the strip's surround panner. It pans
     the strip's post-pan sends into a 5.1, 7.1, 5.1.4 or 7.1.4 bus, each in that
     bus's layout, read before the L/R panner (a send with its own `pan` keeps it;
@@ -630,7 +641,11 @@ an id gets `strip-<n>` or `bus-<n>`.
     changes is listed in `load_warnings` as entries starting "1.5 show: "
     (the import answers them as `upgraded`).
 - **Bus:** sum of its sends → `chain` (with the fader, `"-inf"` … +15, and mute where its
-  `fader` node is, else after it); `loudness`;
+  `fader` node is, else after it); `loudness`; `type` (1.7.0): `main` (default), `subgroup`,
+  `aux`, `matrix` or `minus`, a label for the operator and a desk: routing is the same for
+  every type (any bus feeds any other, without a loop). `type: "subgroup"` is the subgroup
+  below (`subgroup: true` is the same and still taken; written beside the type for older
+  versions); a 1.6 show's subgroup and mix-minus buses get `subgroup` and `minus` at load;
   `compensate` (delay compensation, default `true`). A **subgroup** bus
   (`subgroup: true`) takes every send into it from its source's output (a strip's
   post-pan, a bus's post-fader) at 0 dB, whatever the send's `tap` and `gain_db`
@@ -775,7 +790,10 @@ an id gets `strip-<n>` or `bus-<n>`.
   audio-follows-video").
 - **Console:** `colour` (`#rrggbb`), `recall_safe`, `solo_safe` and `mute_safe`
   on strips and buses;
-  `layouts` (the console's custom views; a page is a bank): `[{"name", "pages": [{"name", "signals": [ids]}]}]`;
+  `layouts` (the console's custom views; a page is a bank): `[{"name", "pages": [{"name", "signals": [ids]}]}]`; `null` in `signals` (or a text
+  starting with ":", e.g. `":blank"`, read as `null`) is an empty place in the bank (1.7.0): the
+  console leaves a gap there, and a deleted signal's place becomes `null`, so the others stay
+  where they are (saved for older versions without the empty places, exact in `signals_exact`);
   the order of `strips` and `buses` is the console's order.
 - **VCAs** (§9, `vcas`): `{"id", "name", "fader_db", "mute", "members",
   "colour", "recall_safe"}`; members are strips, buses or other VCAs (nested; a
@@ -996,9 +1014,9 @@ change the node's structure. Dynamics detect on the largest level of all channel
 
 | `type` | Parameters |
 | --- | --- |
-| `eq` | `bands`: 1–8 of `{"type": "bell" \| "low-shelf" \| "high-shelf" \| "notch" \| "high-pass" \| "low-pass", "freq_hz", "q", "gain_db", "slope_db_per_oct"}` (RBJ cookbook; gain ±24 dB, Q 0.1–40; high- and low-pass: Butterworth as the `filter` node, `slope_db_per_oct` 12 / 24 / 36 / 48 required, gain and Q unused) |
+| `eq` | `bands`: 1–8 of `{"type": "bell" \| "low-shelf" \| "high-shelf" \| "notch" \| "high-pass" \| "low-pass", "freq_hz", "q", "gain_db", "slope_db_per_oct", "enabled"}` (RBJ cookbook; gain ±24 dB, Q 0.1–40; high- and low-pass: Butterworth as the `filter` node, `slope_db_per_oct` 12 / 24 / 36 / 48 required, gain and Q unused; `enabled` (1.7.0, default `true`, written only when `false`): an off band passes the signal as it is and keeps its values, switched without a click) |
 | `filter` | `mode` `high-pass` \| `low-pass`, `freq_hz`, `slope_db_per_oct` 12 / 24 / 36 / 48 (Butterworth) |
-| `dynamic-eq` | `bands`: 1–8 of `{freq_hz, q, gain_db, threshold_db, ratio, attack_ms, release_ms}`: a bell whose gain drops by a compressor on the band's level |
+| `dynamic-eq` | `bands`: 1–8 of `{freq_hz, q, gain_db, threshold_db, ratio, attack_ms, release_ms, enabled}`: a bell whose gain drops by a compressor on the band's level (`enabled` as for `eq`) |
 | `compressor` | `threshold_db`, `ratio` (1–1000), `knee_db` (soft knee, 0–24), `attack_ms`, `release_ms`, `makeup_db`, `detector` `peak` \| `rms`, `sidechain_hpf_hz` (optional), `key` `{signal, tap}` (optional) |
 | `limiter` | `ceiling_db`, `release_ms`, `lookahead_ms` (0.1–20, the node's latency), `true_peak` (detect on 4× oversampled peaks) |
 | `expander` | `threshold_db`, `ratio`, `range_db`, `attack_ms`, `release_ms` |
@@ -1163,7 +1181,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET`, `POST /api/v1/strips` | list (with `patch_state`), create (`format` required) |
 | `GET`, `PATCH`, `DELETE /api/v1/strips/<id>` | any strip field (`tally_index` and `afv` take `null` to clear; `surround` and `members` take `[]`), `ramp_ms`; a `format` change keeps the chain and sends (above; answer `warnings`); GET adds `chain_warnings`; delete removes its sends and references (above, "Mute groups") |
 | `GET`, `POST /api/v1/buses` | list, create (`format` required) |
-| `GET`, `PATCH`, `DELETE /api/v1/buses/<id>` | `name`, `format` (as strips), `fader_db`, `mute`, `chain`, `loudness`, `compensate`, `colour` (`""` clears it), `recall_safe`, `subgroup`, `downmix` (`null`: the mix's), `ramp_ms`; GET adds `chain_warnings`; delete removes its sends and output |
+| `GET`, `PATCH`, `DELETE /api/v1/buses/<id>` | `name`, `format` (as strips), `fader_db`, `mute`, `chain`, `loudness`, `compensate`, `colour` (`""` clears it), `recall_safe`, `type` (`main`, `subgroup`, `aux`, `matrix`, `minus`), `subgroup`, `downmix` (`null`: the mix's), `ramp_ms`; GET adds `chain_warnings`; delete removes its sends and output |
 | `GET /api/v1/sends` | every send |
 | `GET`, `PUT`, `DELETE /api/v1/sends/<from>/<to>` | create or change: `tap`, `gain_db`, `mute`, `phase`, `ramp_ms`, `pan` (`{azimuth_deg, spread_pct, divergence_pct, lfe_db}`, as `surround-pan`; a mono or stereo source into a 5.1, 7.1, 5.1.4 or 7.1.4 bus is panned in the send, a post-pan send then reads the strip before its panner; ignored otherwise; `null` removes it; refused on a send with `block_delay`) |
 | `GET /api/v1/outputs`, `GET /api/v1/outputs/<signal>` | published outputs: format, channels, commit size, MXL flow id, NMOS sender id, blocks, commits, errors, commit lag |
@@ -1173,6 +1191,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET`, `PATCH`, `DELETE /api/v1/{strips,buses}/<id>/chain/<node>` | a node; change it with a JSON merge patch (RFC 7396) plus `ramp_ms` |
 | `POST /api/v1/{strips,buses}/<id>/chain/<node>/move` | `{"position": n}` |
 | `POST /api/v1/{strips,buses}/<id>/move` | `{"position": n}` (0 = first): the console order of the strips (or the buses), part of the show; answers the new order of ids |
+| `GET`, `PUT /api/v1/selection` | the shared selection (1.7.0): `{"signal": "<strip or bus id>" \| null}`, one for the mix, for every client and a desk; not saved; 404 for an unknown signal; a deleted signal leaves it |
 | `PATCH /api/v1/signals` | several strips and buses in one change (one mix revision; all or none): `{"signals": {"<id>": {…its PATCH fields…}}, "nodes": {"<id>": {"<node>": {…merge patch…}}}, "add": {"<id>": [{…a new node as for POST …/chain…}]}, "delete": ["<id>"], "solo": {"<id>": "pfl" \| "afl" \| null}, "ramp_ms"?}` (applied in that order); a multi-selection's linked changes, new nodes and deletes and a copy of settings use it; nothing to change: no revision; answers `signals`, `soloed`, `warnings` (format changes) |
 | `GET /api/v1/loudness` | per measured signal: `momentary_lufs`, `short_term_lufs`, `integrated_lufs`, `range_lu`, `max_true_peak_dbtp`, `running`, `in_tolerance` |
 | `POST /api/v1/loudness/<id>/{start,stop,reset}` | control the integration |
@@ -1236,7 +1255,8 @@ on connect and within 40 ms of every change of the mix, from any client; `{"type
 `active` and `probability`; `auto_db`: every auto gain, its deepest channel, `null` for −∞;
 `autolevels`: every auto-level's `state`; `ducks`: every ratio duck's `control`);
 `{"type": "logic", "graph", "block", "action", "dry_run", "t_ms"}` for every
-logic action (with `"log"` from a `log` block); and `{"type": "analysis", …}` for clients that
+logic action (with `"log"` from a `log` block); `{"type": "selection", "signal"}` on connect
+and at every change of the shared selection; and `{"type": "analysis", …}` for clients that
 asked. A client may send `{"type": "subscribe", "meters": [ids] | null, "meter_hz":
 25, "analysis": false}` to receive only some signals' meters, less often, or the
 analyser. Changes go through the REST API; every change answers with

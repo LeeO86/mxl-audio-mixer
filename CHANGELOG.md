@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — 1.7.0
+
+- D1: buses have a `type` (`main`, `subgroup`, `aux`, `matrix`, `minus`; default `main`): a label for the operator and a desk, set by API and in the bus settings, shown on the strip; routing is the same for all; a 1.6 show's subgroup and mix-minus buses get that type at load, `subgroup: true` still works.
+- D2: EQ and dynamic-EQ bands have `enabled` (default `true`, written only when `false`): an off band passes the signal and keeps its values, switched without a click; On/Off per band in the editor.
+- D3: the web UI shows changes from a desk or the API at once (was 0.5–2 s late on a console-sized show): pushed mixes are patched into the shown one and only what changed is drawn; measured by `web/tests/live17.mjs`.
+- D4: one shared selection per mix (`GET`/`PUT /api/v1/selection`, `{"type": "selection"}` events; not saved); the web UI follows it while "Web UI follows hardware" is on (default); "Clear" now selects nothing.
+- D5: empty places in a view's bank (`null`, or a text starting with ":") stay gaps on the console; a deleted signal leaves an empty place; "Empty" in the view editor, a new bank starts as empty places; saved for older versions without them (`signals_exact` beside).
+- D6: strips have `preamp` (`gain_db` 0–70, `phantom`): stored only (not applied, sent nowhere; later stageboxes via OSC / IS-12), in snapshots (trim class) and events; Mic and a lit +48V button on the input strip.
+
 ## 1.6.0 (2026-11-06)
 
 - **Behaviour change (A5–A7): the surround panner is no processing block any more but the strip's surround pan** (`surround` on the strip; the Panner block is gone from the add list, a new `surround-pan` node is refused with 400). It pans the strip's post-pan sends into 5.1, 7.1, 5.1.4 and 7.1.4 buses, each in that bus's own layout; every other bus, a direct out and an output get the strip's L/R pan (before: the panner's layout, down-mixed). Old shows load: an active panner node becomes the strip's surround pan (its layout is dropped, its L/R pan centred), a bypassed one is removed, a logic `set-param` on it is removed with its wires; wider strips' L/R pan (unused before) is centred. What that changes is listed per strip in `load_warnings` (entries starting "1.5 show: ": the buses that now get the L/R pan instead of the down-mix, a height lost in a bus without one, post-pan outputs that are stereo now) and in a banner; the show import answers it as `upgraded`. A mix saved by 1.6.0 carries `"schema": 16`, so this runs once. Downgrade: 1.5.x loads a 1.6 `mix.json` tolerantly without `schema`, `surround`, `members` and `unlinked` (the original kept as `mix.json.newer`): the strips pan L/R only and the member offsets are gone; its show import refuses a 1.6 show file.
