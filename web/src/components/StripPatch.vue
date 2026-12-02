@@ -9,11 +9,12 @@
 // the heard set and, once there is a B set, an A/B button that switches; the dialog (a wider strip's
 // button, a mono strip's "A/B inputs…" entry) edits both sets. `set` limits the dialog to one set (the
 // graph view's two buttons).
+// An MXL input shows what is routed to it, as the graph names it (1.7.0 A16): "RX1 Audio1·2", not "1·2".
 import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import { channelLabels, isLinked, linkedPatch } from "../console.js";
 import { signalPatchKey, signalPatchOf, signalPatchText, signalSources } from "../patchsources.js";
-import { live, patchSignal, store, stored } from "../store.js";
+import { inputName, live, patchSignal, store, stored } from "../store.js";
 
 const props = defineProps({
   signal: { type: Object, required: true },
@@ -64,7 +65,7 @@ const talkOptions = computed(() => {
 });
 const patchOptions = computed(() =>
   inputs.value.flatMap((i) =>
-    Array.from({ length: Math.max(i.channels || 0, 2) }, (_, c) => ({ value: `${i.input}:${c + 1}`, text: `${i.input}·${c + 1}`, dim: !i.channels || c >= i.channels })),
+    Array.from({ length: Math.max(i.channels || 0, 2) }, (_, c) => ({ value: `${i.input}:${c + 1}`, text: `${inputName(i)}·${c + 1}`, dim: !i.channels || c >= i.channels })),
   ),
 );
 // Buses, direct outs and virtual outputs as inputs (D1); a loop is greyed out and refused by the server.
@@ -115,7 +116,11 @@ const removeB = () => patchSignal(s.value.id, { patch_b: [] });
 
 const labels = computed(() => channelLabels(s.value.format));
 const chLabel = (ch) => labels.value[ch] || String(ch + 1);
-const patchText = (p) => (!p ? "—" : "talkback" in p ? `TB ${p.talkback}` : "input" in p ? `${p.input}·${p.channel}` : signalPatchText(p));
+const inputText = (p) => {
+  const i = inputs.value.find((x) => x.input === p.input);
+  return `${i ? inputName(i) : `Input ${p.input}`}·${p.channel}`;
+};
+const patchText = (p) => (!p ? "—" : "talkback" in p ? `TB ${p.talkback}` : "input" in p ? inputText(p) : signalPatchText(p));
 </script>
 
 <template>

@@ -40,17 +40,22 @@ sends, width and pan, PFL/AFL, mute and select, fader, meter, name; the buses an
 divider that sets how wide each side is (drag it or use the arrow keys; double-click
 or Home: automatic), each side scrolling on its own. The name sits at the bottom of
 the strip (two lines, then … with the full name as its tooltip); a click on it
-renames it, the gear opens its processing, and its ⋮ menu (a dialog over the
-mixer) has "Processing…", "Format…" (the format change of the Processing view,
-confirmed by a second press), "Send to…" (a new send at 0 dB to a bus), on a bus
-"Add source…" and "Subgroup…", "Copy settings…" (every setting and the processing,
-not the name, input, format or sends, to another strip or bus of its kind or to the
-selected ones), on a strip "Auto-mix…" (join a gain-sharing auto-mix or none; "Add
-auto-mix…" opens the auto-mixes), "MIDI learn" (picks its fader), the meter scale
-("Meters"), "Auto…" (auto-level, ducking, voice detection), "Operations…" (group,
-N-1, link, mix-minus), "+ Strip…" or "+ Bus…" (several at once with numbered names;
-the first new one is selected) and "Delete…" (with a confirmation listing what goes
-with it). An empty console shows one empty strip and one empty bus with their menu.
+renames it, the gear opens its processing, and its ⋮ menu (it opens beside the
+button) has "Format…" (the format change of the Processing view, confirmed by a
+second press), "Send to BUS…" (a tick per bus, ticked where it is routed: OK adds new
+sends at 0 dB and removes the unticked ones), on a bus "Receive from…" (the same for
+its sources) and "Subgroup…", "Copy settings…" (every setting and the processing,
+not the name, input, format or sends, to the ticked strips or buses of its kind, or
+"To selected"; the source may be outside the selection), on a strip "Auto-mix…"
+(join a gain-sharing auto-mix or none; "Add auto-mix" makes a new one with it, "Show
+overview" opens the auto-mixes), "Assign VCA…" and "Assign mute group…" (a tick per
+VCA or group, or a new one with the strip; "Edit…" opens their names, colours and
+members), "MIDI learn" (picks its fader), "MIDI devices…" (control surfaces, see
+[MIDI control](#midi-control)), the meter scale ("Meters"), "Auto…" (auto-level,
+ducking, voice detection), "Operations…" (group, N-1, link, mix-minus), "+ Strip…"
+or "+ Bus…" (several at once with numbered names; the first new one is selected)
+and "Delete…" (with a confirmation listing what goes with it). A VCA's ⋮ menu
+assigns its channels. An empty console shows one empty strip and one empty bus with their menu.
 A click on a strip outside its controls selects it, Shift+click a range,
 Ctrl+click (⌘) one more: while several are selected they are linked: a fader, trim
 or width move, any processing parameter, moves the others by the same amount (each
@@ -58,10 +63,11 @@ keeps its offset from the start of the move, also over the end of the travel; a
 frequency, Q, ratio or time by the same factor; an EQ band added or taken out only
 that band; −∞ counts as −80 dB), mute, PFL/AFL, a bypass or a choice is set the same on all, pan and the
 name stay on the strip (also the surround panner); the menu's actions and the Processing view's (add, move,
-delete a node) run on all selected. "Clear" selects nothing. 1.7.0: the selected strip is shared
+delete a node) run on all selected; "n selected" with Clear sits left of the view.
+"Clear" selects nothing. 1.7.0: the selected strip is shared
 with every client and a desk (`/api/v1/selection`) while "Web UI follows hardware" (in the
 console's toolbar, on by default) is on; off, the browser keeps its own selection. The strip's grip
-(the bar on top) moves it: drag it onto another strip or bus, or focus it and use
+(the dots on top) moves it: drag it onto another strip or bus, or focus it and use
 the arrow keys; the order of strips and buses is the show's (every operator sees
 it), in a custom view the view's. The view and bank choice sit beside the tabs:
 "All strips", "Inputs" (only strips), "Buses" (only buses) and the show's custom
@@ -74,7 +80,8 @@ others follow in order, from one input into the next (6·1, 6·2, 7·1 …; unti
 in that dialog to choose each). The dialog also holds a second patch, the B input
 set ("Add B input set"; a mono strip's input list has "A/B inputs…"), and which set is
 heard; a strip with a B set shows an A/B button beside its input that switches with a
-short crossfade (also in the graph view: click a strip; and the logic's `set-input`). Besides the inputs and talkback mics the dialog lists every bus,
+short crossfade (also in the graph view: click a strip; and the logic's `set-input`). An MXL input is named by what is routed to it, as in the graph ("RX1
+Audio1·2"). Besides the inputs and talkback mics the dialog lists every bus,
 every strip's direct out and every virtual output (1.6.0); an entry that would close
 a feedback loop is greyed out, and the server refuses one with the loop in the
 message. "Sel" beside Mute selects the strip as a click on it does. Wider strips have one
@@ -82,26 +89,28 @@ polarity button that opens a toggle per channel and shows how many are inverted.
 Input strips show "Mic" (the mic preamp gain) above Trim and "+48V" (red when on) beside the
 polarity: stored only (1.7.0, `preamp` below). A bus's settings (Processing) choose its type; the
 strip shows SUB, AUX, MTX or N-1. An EQ band has an On/Off button; an off band is crossed out.
-The auto-mixes dialog shows every strip as a tile. A strip in an auto-mix carries
-the auto-mix's colour mark in its format row, and a click on its auto-mix meter
-takes it out of the sharing (grey, 0 dB) and back. A strip under VCAs shows a
+The auto-mixes dialog shows every strip as a tile. A strip's auto-mix meter carries
+the auto-mix's colour, and a click on it takes the strip out of the sharing (grey,
+0 dB) and back. A strip under VCAs shows a
 second, grey "VCA" cap on its fader where it is with them. The format, the gear and
 the ⋮ menu share the top row. A click
 on the fader value types a level (`0`, `-20`, `-inf`; Enter applies, Escape keeps
 it). The sends show their levels; a click opens Routing. A muted strip's meter still
 shows its level, grey. Strips of 8 or more channels are wider, with narrow meter
-bars. The pan right above PFL/AFL is L/R only, whatever the format (mono: pan;
-stereo and wider: the balance of the left and right channels). A strip whose
-post-pan sends feed a 5.1, 7.1, 5.1.4 or 7.1.4 bus has a "◎" surround button: it
-opens the surround panner, a top view of the layout with the source (drag anywhere
-inside the circle: the angle is the position, the distance from the centre the
-spread; on 5.1.4/7.1.4 a vertical height slider beside it; divergence, LFE and "LFE
-only" below), for a wider strip one panner per channel (each with "LFE only"); "Restore 1:1" removes it. A strip of two or more
+bars. Every strip, bus and VCA has the same rows, so the faders and the Mute, Sel,
+PFL and AFL buttons line up. The pan right above PFL/AFL is L/R only, whatever the
+format (mono: pan; stereo and wider: the balance of the left and right channels; a
+stereo strip's width is under its trim). A strip whose post-pan sends feed a 5.1,
+7.1, 5.1.4 or 7.1.4 bus shows a "◎" surround button there instead: it opens the
+surround panner, a top view of the layout with the source (drag anywhere inside the
+circle: the angle is the position, the distance from the centre the spread; on
+5.1.4/7.1.4 a vertical height slider beside it; divergence, LFE and "LFE only" below;
+the L/R pan for the other buses above it), for a wider strip one panner per channel
+(each with "LFE only"); "Restore 1:1" removes it. A strip of two or more
 channels unfolds with the triangle left of its format: a fader, trim, mute and
 meter per channel under a bar that shows and switches whether they are linked
 (linked, the default: one moves all and keeps their offsets; unlinked: each keeps
-its own offset; "0" clears them). "MIDI" connects control surfaces, see
-[MIDI control](#midi-control)), **Processing**
+its own offset; "0" clears them)), **Processing**
 (the chain of a strip or bus as tiles of one size in a grid, in chain order: drag
 node types in from the palette, which stays in view, drag a tile by its header to
 reorder (the wheel scrolls meanwhile, Escape cancels), a click on the header opens
@@ -204,7 +213,7 @@ widget's browser microphone needs an HTTPS page and a frame with
 
 ## MIDI control
 
-The console's **MIDI** button connects MIDI control surfaces in the browser (Web
+**MIDI devices…** in a strip or bus menu connects MIDI control surfaces in the browser (Web
 MIDI): nothing runs on the server, the browser makes the same API calls as the
 console, so every desk position can have its own surface. Web MIDI needs a secure
 page: https (the platform serves the mixer behind its HTTPS proxy) or `localhost`;
@@ -1339,12 +1348,14 @@ selected from its row; the logic editor,
 `web/tests/logic.mjs`: palette, cables, undo and redo, copy and paste, typed ports,
 validation markers, macros, dry run; the console's strip handling,
 `web/tests/console.mjs`: several strips at once, rename, the linked patch, polarity
-of a 5.1 strip, "Send to…" and "Add source…", a subgroup, delete, the divider;
+of a 5.1 strip, "Send to BUS…" and "Receive from…", a subgroup, delete, the divider;
 the graph and routing of 1.5.0, `web/tests/graph.mjs`: virtual outputs fed from
 the routing list and by wires from a strip, an input and a monitor (its clean or
 speaker feed), a send's pan
 and down-mix, an input's alias and flow, the view over a tab switch, double-click
-to the processing and the control room),
+to the processing and the control room; the console of 1.7.0,
+`web/tests/console17.mjs`: the menus beside their ⋮, the strips' rows in line, the
+tick dialogs (send to, receive from, VCAs, mute groups, copy), the input names),
 `tests/integration/vouts.sh` (virtual outputs: stable flow and sender ids, silent
 without a source, a bus, a direct out, an input straight through and a monitor
 sample-exact, a 5.1 output from stereo, refused sources, a restart; an input

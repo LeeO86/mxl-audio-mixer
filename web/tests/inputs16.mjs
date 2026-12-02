@@ -65,7 +65,7 @@ try {
   const greyed = await input(d, "D1 Vox").evaluate((el) => Object.fromEntries([...el.options].map((o) => [o.text, o.disabled])));
   if (!greyed["D1 Main (bus)·1"]) throw new Error(`the looping entry is selectable: ${JSON.stringify(greyed)}`);
   if (!greyed["D1 Vox (direct out)·1"]) throw new Error("the strip's own direct out is selectable");
-  if (greyed["1·1"]) throw new Error("an input is greyed out");
+  if (await input(d, "D1 Vox").evaluate((el) => [...el.options].find((o) => o.value === "1:1")?.disabled !== false)) throw new Error("an input is greyed out");
   pass("entries that would close a loop are greyed out");
   await input(d, "D1 Vox").focus();
   await page.screenshot({ path: `${out}/amx16-d1-loop-greyed.png` });

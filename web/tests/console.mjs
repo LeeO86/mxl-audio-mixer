@@ -1,6 +1,6 @@
 // Browser check of the console's 1.4.0 strip handling (C1-C12) against a running mixer
 // (tests/integration/ui.sh): several strips at once, the new one selected, rename in place, the gear,
-// the linked input patch, phase on a 5.1 strip, "Send to…" and "Add source…", a subgroup, delete, the
+// the linked input patch, phase on a 5.1 strip, "Send to BUS…" and "Receive from…", a subgroup, delete, the
 // divider. Every action through the UI, checked on the API. Screenshots go to <out dir>.
 //
 // node web/tests/console.mjs <http base> <out dir>
@@ -113,14 +113,18 @@ try {
   await strip("it-surr").locator('.polarity .btn[aria-pressed="mixed"]').waitFor({ timeout: 3000 });
   pass("5.1 polarity: one button, LFE inverted in the dialog, the button shows 1/6");
 
-  // C11: "Send to…" from a strip, "Add source…" on a bus; both at 0 dB.
-  await menuItem(g1, "Send to…");
-  await page.getByRole("dialog", { name: "Send Host to…" }).locator('[data-pick="main"]').click();
+  // C11 (1.7.0 A6, A7): "Send to BUS…" from a strip, "Receive from…" on a bus; both at 0 dB.
+  await menuItem(g1, "Send to BUS…");
+  const st = page.getByRole("dialog", { name: "Send to" });
+  await st.locator('[data-pick="main"] input').check();
+  await st.getByRole("button", { name: "OK" }).click();
   await until("Host → Main", async () => (await api(`/api/v1/sends/${g1}/main`)).gain_db === 0);
-  await menuItem("main", "Add source…");
-  await page.getByRole("dialog", { name: "Add a source to Main" }).locator(`[data-pick="${g2}"]`).click();
+  await menuItem("main", "Receive from…");
+  const rf = page.getByRole("dialog", { name: "Receive from" });
+  await rf.locator(`[data-pick="${g2}"] input`).check();
+  await rf.getByRole("button", { name: "OK" }).click();
   await until("Guest 2 → Main", async () => (await api(`/api/v1/sends/${g2}/main`)).gain_db === 0);
-  pass("Send to… and Add source…: new sends at 0 dB");
+  pass("Send to BUS… and Receive from…: new sends at 0 dB");
 
   // C12: a bus made a subgroup: its send at −10 dB becomes 0 dB post-pan, locked on the strip.
   await send("POST", "/api/v1/buses", { id: "it-grp", name: "Grp", format: "stereo" });

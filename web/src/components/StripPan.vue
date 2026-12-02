@@ -1,8 +1,8 @@
 <script setup>
 // A strip's pan (A5–A8). The strip shows the L/R pan only, whatever its format: a mono strip's pan, a
-// stereo strip's balance (and width), a wider strip's balance of its left and right channels. A strip
-// whose post-pan sends feed a 5.1, 7.1, 5.1.4 or 7.1.4 bus has a surround button: it opens the surround
-// panner (`surround` on the strip; it pans those sends, the L/R pan the others). A mono or stereo strip
+// stereo strip's balance, a wider strip's balance of its left and right channels. A strip whose post-pan
+// sends feed a 5.1, 7.1, 5.1.4 or 7.1.4 bus shows a surround button instead (1.7.0 A4: one or the other,
+// so every strip has the same height; the L/R pan is then in its dialog): it opens the surround panner (`surround` on the strip; it pans those sends, the L/R pan the others). A mono or stereo strip
 // has one position; a wider strip one per channel (the LFE stays 1:1), and "Restore 1:1" removes them.
 // 1.7.0: the pad's distance from the centre is the spread (B3), the height a slider beside it (B4), and
 // "LFE only" (B2) sends a position into the LFE alone.
@@ -84,7 +84,6 @@ const padNode = (p) => ({ layout: layout.value, ...DEFAULT, ...p });
 
 <template>
   <div class="strippan">
-    <MiniPot v-if="s.format === 'stereo'" label="Width" :value="s.width" :min="0" :max="2" :step="0.01" :def="1" :format="(v) => `${Math.round(v * 100)}%`" @change="(v) => patchSignal(s.id, { width: v })" />
     <button
       v-if="offered"
       class="sendval surbtn"
@@ -97,6 +96,7 @@ const padNode = (p) => ({ layout: layout.value, ...DEFAULT, ...p });
       <span>◎ {{ layout }}</span><span class="num">{{ buttonText }}</span>
     </button>
     <MiniPot
+      v-else
       data-learn="pan"
       :label="s.format === 'mono' ? 'Pan' : 'Bal'"
       :title="s.format === 'mono' ? 'pan L/R: double-click resets' : 'balance L/R: double-click resets'"
@@ -115,6 +115,17 @@ const padNode = (p) => ({ layout: layout.value, ...DEFAULT, ...p });
         its own keeps it. The L/R pan on the strip feeds every other bus.
       </p>
       <p v-if="unpanned.length" class="warnbox" data-unpanned>Not panned here: {{ unpanned.join(", ") }}.</p>
+      <MiniPot
+        class="lrpan"
+        :label="s.format === 'mono' ? 'L/R pan (other buses)' : 'L/R balance (other buses)'"
+        :value="s.pan"
+        :min="-1"
+        :max="1"
+        :step="0.01"
+        :def="0"
+        :format="fmtPan"
+        @change="(v) => patchSignal(s.id, { pan: v })"
+      />
       <template v-if="narrow">
         <div class="surround1">
           <SurroundPad :node="padNode(positions[0])" :size="220" @change="(b) => setPos(0, b)" />

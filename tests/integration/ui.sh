@@ -11,7 +11,8 @@
 # web/tests/strip16.mjs, and its processing (C1–C8): web/tests/dsp16.mjs; the
 # processing of 1.7.0 (C1–C8: taps, paths, down-mix presets): web/tests/dsp17.mjs;
 # how fast a change from elsewhere shows (D3): web/tests/live17.mjs;
-# the inputs, panner and A/B input sets of 1.7.0 (B2–B5): web/tests/inputs17.mjs.
+# the inputs, panner and A/B input sets of 1.7.0 (B2–B5): web/tests/inputs17.mjs;
+# the console of 1.7.0 (strip, menus, dialogs, A1–A16): web/tests/console17.mjs.
 # Needs `npm ci` in web/
 # and Chrome (CHROME, default /usr/bin/google-chrome). Screenshots: $IT_OUT/ui/.
 # shellcheck source=tests/integration/lib.sh
@@ -51,6 +52,7 @@ node "$ROOT/web/tests/console16.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/cons
 node "$ROOT/web/tests/dsp16.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/dsp16.mjs"
 node "$ROOT/web/tests/dsp17.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/dsp17.mjs"
 node "$ROOT/web/tests/live17.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/live17.mjs"
+node "$ROOT/web/tests/console17.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/console17.mjs"
 
 rc=0
 stop_mixer || rc=$?

@@ -336,10 +336,6 @@ const reachable = computed(() => {
   }
   return out;
 });
-/** The buses `from` can get a new send to: not itself, not one it has, none that feeds it. */
-export const sendTargets = (from) => buses.value.filter((b) => b.id !== from && !sendOf(from, b.id) && !reaches(b.id, from));
-/** The strips and buses that can get a new send to bus `to`. */
-export const sendSources = (to) => signals.value.filter((s) => s.id !== to && !sendOf(s.id, to) && !reaches(to, s.id));
 /** A new send at the server's defaults: 0 dB from the source's output (a strip post-pan, a bus post-fader). */
 export const addSend = (from, to) =>
   act(() => api.put(`/api/v1/sends/${encodeURIComponent(from)}/${encodeURIComponent(to)}`, {}), `Send ${signalOf(from)?.name || from} → ${signalOf(to)?.name || to} added at 0 dB.`);

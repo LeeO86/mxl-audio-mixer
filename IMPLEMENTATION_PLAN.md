@@ -2684,3 +2684,17 @@ the parametric down-mix.
 | --- | --- | --- |
 | D323 | A/B input sets are two patches of one strip, both always in the plan; the switch is two ramped gain values (the change's ramp, default 10 ms; logic 10 ms), no plan swap. The trim's signature no longer holds the sources; each set's gain node does, so a repatch of the heard set fades in, of the other one is silent, and adding/removing B keeps the heard path's nodes. B selected without a B set is refused; the logic action on such a strip stays on A. Not in snapshots (as the patch). | Real time and click-free (no rebuild, no allocation); B can be prepared while A is on air. |
 | D324 | The pad's distance from the centre is `spread_pct` (on the circle 0 %, centre 100 %); no new field. The height moved from the dot's distance to a slider. "LFE only" is a flag on the position (LFE at `lfe_db`, 0 dB while off); not on a send's own `pan`. A linked patch continues into the next input with channels (status order); without one, on the same input as before. | Same audio model as 1.6 (old shows unchanged); the operator asked for a free point instead of a spread control. |
+
+## 1.7.0: console strip, menus, modals (A1–A16)
+
+From the operators' feedback page (2026-12-02), section A. Web UI only: `web/src/components/PopMenu.vue` (the
+menu beside its button, A1), `CheckModal.vue` (the tick dialogs, A6, A7, A10–A12, A15), `StripMenu.vue`,
+`Strip.vue`, `StripPan.vue` (A4), `VcaStrip.vue` (A3, A12), `ConsoleTab.vue` (A10, A13, A14),
+`StripPatch.vue` (A16), `mixer.css` (A3, A5, A14). No API or model change. Checked by
+`web/tests/console17.mjs` (in `tests/integration/ui.sh`).
+
+#### Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D325 | The strip and bus menus open beside their ⋮ button (replaces the dialog of D284); their sub-steps (copy, auto-mix, VCAs, mute groups) and the routing are dialogs. The rows of a strip have fixed heights (pan row, state row with the auto gain and the VCA names, name), a bus and a VCA keep the same rows empty. With post-pan sends into a surround bus the strip shows the surround button and its L/R pan moves into the surround dialog. The VCA and mute group settings (names, colours, recall-safe, remove) stay in the groups panel, opened by "Edit…" in the assign dialogs and by the VCA menu; the MIDI devices dialog by "MIDI devices…" in the menus. A tick dialog changes only what the operator changed (a "some of the selected" tick left alone stays as it is). | A1–A16; nothing the toolbar buttons gave is lost; the selection state stays as it is (owned by the shared-selection work of 1.7.0). |
