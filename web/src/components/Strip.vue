@@ -42,11 +42,9 @@ import {
   automixes,
   groupMuted,
   isBus,
-  isSubgroup,
   linkedWith,
   live,
   patchAutomix,
-  patchSend,
   patchSignal,
   pickSignal,
   reaches,
@@ -201,10 +199,7 @@ async function applyRouting(changes) {
   dialog.value = "";
 }
 
-// Subgroup (C12): every send into the bus post-fader at 0 dB.
-const intoMe = computed(() => sends.value.filter((x) => x.to === s.value.id));
-// The sends that change when it becomes one: not at 0 dB, or not from the source's output.
-const relevelled = computed(() => intoMe.value.filter((x) => dbValue(x.gain_db) !== 0 || x.tap !== (isBus(x.from) ? "post-fader" : "post-pan")).length);
+// Subgroup (C12): a label since 1.7.0 (D326), the same as the bus type "subgroup"; its sends stay as they are.
 async function setSubgroup(on) {
   if (await act(() => api.patch(signalPath(s.value.id), { subgroup: on }), on ? `${s.value.name} is a subgroup.` : `${s.value.name} is a plain bus again.`)) dialog.value = "";
 }
@@ -281,7 +276,6 @@ const sendDb = (x) => {
 };
 // The sends show their level only (A6): the Routing tab changes them.
 const toRouting = () => (location.hash = "routing");
-const toggleSendMute = (x) => patchSend(x.from, x.to, { mute: !x.mute });
 const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
 </script>
 
@@ -307,7 +301,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l9 7-9 7z" /></svg>
         </button>
         <span class="fmt"
-          >{{ s.format }}<span v-if="bus && s.type && s.type !== 'main' && !(s.type === 'minus' && s.minus)" class="sub" :title="s.type === 'subgroup' ? 'subgroup: its sends are post-fader at 0 dB' : `type: ${s.type}`"> {{ { subgroup: "SUB", aux: "AUX", matrix: "MTX", minus: "N-1" }[s.type] }}</span><span v-if="bus && s.minus" class="minus" :title="`mix-minus: ${busName(s.minus.of)} without ${s.minus.without.map((w) => signalOf(w)?.name || w).join(', ')}`"> −{{ busName(s.minus.of) }}</span><span v-if="s.recall_safe" class="safe" title="recall-safe"> S</span
+          >{{ s.format }}<span v-if="bus && s.type && s.type !== 'main' && !(s.type === 'minus' && s.minus)" class="sub" :title="`type: ${s.type}`"> {{ { subgroup: "SUB", aux: "AUX", matrix: "MTX", minus: "N-1" }[s.type] }}</span><span v-if="bus && s.minus" class="minus" :title="`mix-minus: ${busName(s.minus.of)} without ${s.minus.without.map((w) => signalOf(w)?.name || w).join(', ')}`"> −{{ busName(s.minus.of) }}</span><span v-if="s.recall_safe" class="safe" title="recall-safe"> S</span
           ><span v-if="tally?.afv" class="afv" :class="{ open: tally.afv_open }" :title="`audio follows video: tally ${tally.index}, ${tally.afv_open ? 'open' : 'closed'}`"> AFV</span
           ><span v-if="vad" class="vad" :class="{ on: vad.active }" :title="`voice activity: ${vad.active ? 'speech' : 'no speech'}, probability ${vad.probability.toFixed(2)}`" :data-vad="vad.active ? 'speech' : 'quiet'"> ●</span></span
         >
@@ -374,21 +368,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
 
     <div class="sends">
       <template v-for="x in mySends" :key="x.to">
-        <button
-          v-if="isSubgroup(x.to)"
-          class="sgsend"
-          :class="{ off: x.mute }"
-          :data-subgroup-send="x.to"
-          :aria-pressed="!x.mute"
-          :title="`send to subgroup ${busName(x.to)}: post-fader at 0 dB, locked; click to ${x.mute ? 'turn on' : 'turn off'}`"
-          @click="toggleSendMute(x)"
-        >
-          <span>{{ busName(x.to) }}</span
-          ><span class="num"
-            >0.0 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1v11H6V10zm2 0h6V7a3 3 0 0 0-6 0z" /></svg></span
-          >
-        </button>
-        <button v-else class="sendval" :class="{ off: x.mute }" :data-send="x.to" :title="`send to ${busName(x.to)}: ${fmtSend(sendDb(x))} dB, ${x.tap}${x.mute ? ', off' : ''}; change it in Routing`" @click="toRouting">
+        <button class="sendval" :class="{ off: x.mute }" :data-send="x.to" :title="`send to ${busName(x.to)}: ${fmtSend(sendDb(x))} dB, ${x.tap}${x.mute ? ', off' : ''}; change it in Routing`" @click="toRouting">
           <span>{{ busName(x.to) }}</span><span class="num">{{ fmtSend(sendDb(x)) }}</span>
         </button>
       </template>
@@ -474,11 +454,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
       @ok="applyRouting"
     />
     <Modal v-if="dialog === 'subgroup'" :title="s.subgroup ? `${s.name}: plain bus` : `${s.name}: subgroup`" @close="dialog = ''">
-      <template v-if="!s.subgroup">
-        <p>Every send into {{ s.name }} is then taken after its source's fader and pan at 0 dB, and its level is locked: the bus fader is the group level.</p>
-        <p v-if="relevelled" class="warnbox">{{ relevelled }} of its {{ intoMe.length }} sends change their level or tap now (ramped).</p>
-      </template>
-      <p v-else>Its sends stay at 0 dB after the fader, and their level and tap can be changed again.</p>
+      <p>A label only (the bus type, shown as SUB): the sends into {{ s.name }} stay as they are.</p>
       <div class="actions">
         <button class="btn secondary" @click="dialog = ''">Cancel</button>
         <button class="btn" @click="setSubgroup(!s.subgroup)">{{ s.subgroup ? "Make it a plain bus" : "Make it a subgroup" }}</button>

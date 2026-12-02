@@ -459,11 +459,6 @@ button.btn.mute.othermute { box-shadow: inset 0 0 0 2px var(--bad); }
 .patch .pchip.missing { border-color: var(--bad); color: var(--bad); }
 .polarity .btn.partial { background: var(--chip); color: var(--warn); box-shadow: inset 0 -3px 0 var(--warn); }
 .poltoggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.2rem, 1fr)); gap: .3rem; }
-.sgsend { display: flex; justify-content: space-between; gap: .2rem; width: 100%; background: var(--panel2); border: 1px dashed var(--accent); border-radius: 4px; color: var(--muted); font-size: .66rem; padding: .1rem .25rem; margin: .1rem 0; cursor: pointer; font-family: inherit; }
-.sgsend span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sgsend .num { color: var(--text); display: inline-flex; align-items: center; gap: 2px; }
-.sgsend svg { width: 9px; height: 9px; fill: currentColor; }
-.sgsend.off .num { color: var(--muted); text-decoration: line-through; }
 .sendval { display: flex; justify-content: space-between; gap: .2rem; width: 100%; background: none; border: 0; border-radius: 4px; color: var(--muted); font-size: .66rem; padding: .05rem .1rem; cursor: pointer; font-family: inherit; }
 .sendval:hover { background: var(--chip); }
 .sendval span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -644,3 +639,4 @@ nav .tabtools .selinfo .btn { background: #fff; color: var(--accent); border-col
 .btn.phantom { background: transparent; color: var(--muted); border: 1px solid var(--border); }
 .btn.phantom.on { background: var(--bad); color: #fff; border-color: var(--bad); box-shadow: 0 0 6px var(--bad); }
 .viewitem.k-empty, .btn.k-empty { border: 1px dashed var(--border); background: transparent; color: var(--muted); }
+.mididot { width: 10px; height: 10px; padding: 0; border: 0; border-radius: 50%; background: var(--ok); cursor: pointer; align-self: center; }

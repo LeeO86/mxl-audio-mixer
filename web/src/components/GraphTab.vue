@@ -24,7 +24,7 @@ import { DEFAULT_SEND_PAN, sendPanBed } from "../sendpan.js";
 import { FORMATS, channelsOf, tapLabel } from "../nodes.js";
 import { loadTaps, tapOptions } from "../taps.js";
 import { api, dbValue, fmtDb } from "../api.js";
-import { act, buses, inputName, isBus, isSubgroup, live, patchSend, patchSignal, select, sendOf, signalOf, store, stored, strips } from "../store.js";
+import { act, buses, inputName, isBus, live, patchSend, patchSignal, select, sendOf, signalOf, store, stored, strips } from "../store.js";
 import { setVoutFeed, setVoutSource, sourceLabel, vouts } from "../vouts.js";
 
 const emit = defineEmits(["open"]);
@@ -348,9 +348,8 @@ function setVoutInputFormat(f) {
     </VueFlow>
     <div v-if="current" class="panel graphsend" data-send-edit>
       <h3>{{ fromSig?.name || current.from }} → {{ toBus?.name || current.to }}</h3>
-      <p v-if="isSubgroup(current.to)" class="note" data-subgroup-lock>Into a subgroup: post-fader at 0 dB, locked (C12).</p>
-      <Pot v-else label="Gain" unit="dB" :value="gain" :min="-80" :max="10" :def="0" :fine="0.5" @change="(v) => put({ gain_db: v <= -80 ? '-inf' : v })" />
-      <div v-if="!isSubgroup(current.to)" class="row">
+      <Pot label="Gain" unit="dB" :value="gain" :min="-80" :max="10" :def="0" :fine="0.5" @change="(v) => put({ gain_db: v <= -80 ? '-inf' : v })" />
+      <div class="row">
         <label>Tap</label>
         <select :value="tapValue" aria-label="Tap" @change="setTap($event.target.value)">
           <option v-for="[v, l] in tapChoices" :key="v" :value="v">{{ l }}</option>

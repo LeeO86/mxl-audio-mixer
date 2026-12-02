@@ -132,7 +132,12 @@ try {
   // 1.6.0 (C5): the direct out is a block after the fader; dragged to the chain's start (1.7.0, C4: a tap).
   await flow.getByLabel("Add an endpoint").selectOption("direct-out");
   await until("Dx published", async () => (await api("/api/v1/outputs")).some((o) => o.signal === "dx" && o.kind === "direct-out"));
-  await flow.locator('[data-dout="out"]').dragTo(flow.locator('[data-gap="0"]'), { sourcePosition: { x: 8, y: 8 } });
+  // The flow redraws when the new output's state arrives; a drag that starts during that redraw is lost, so
+  // it is tried again (at most 3 times).
+  for (let k = 0; k < 3 && (await strip("dx")).chain[0]?.id !== "out"; k++) {
+    await flow.locator('[data-dout="out"]').dragTo(flow.locator('[data-gap="0"]'), { sourcePosition: { x: 8, y: 8 } });
+    await new Promise((r) => setTimeout(r, 1500));
+  }
   await until("the direct out first", async () => (await strip("dx")).chain[0]?.id === "out");
   await page.screenshot({ path: `${out}/dsp15-B4-flow.png`, fullPage: true });
   pass("B4: flow view: send dragged after the EQ, the EQ moved behind the compressor (the send with it), direct out added and moved to the chain's start");

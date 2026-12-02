@@ -2,7 +2,7 @@
 // The flow view (B4) at the bottom of the processing view: the signal flow of one strip or bus from left to
 // right (input, trim, the chain's nodes, fader, pan, out). Since 1.6.0 the fader, the automixer and inserts
 // are blocks of the flow (C3–C6); without a fader node the fader stands after the chain, and an automixed
-// signal without an automixer node shows it just before the fader.
+// signal without an automixer node shows it just before the fader (a strip made since 1.7.0: just after it).
 // 1.7.0 (C2, C4–C7): everything taken from the flow is a tap, an arrow down from the gap where it is taken
 // to a row of its own: the direct outs (each with its own path: units dropped into that row run only for
 // it; one in the gap before the trim reads the patched input), the sends (bus outs), the published output,
@@ -26,6 +26,10 @@ const virtualAuto = computed(() => {
   const auto = automixes.value.some((a) => a.members.some((m) => m.signal === id)) || ducks.value.some((d) => d.targets.includes(id)) || autolevels.value.some((l) => l.signal === id);
   return auto && !chain.value.some((n) => n.type === "auto");
 });
+// A strip made since 1.7.0 has its default auto gain after the fader (`auto_after_fader`).
+const autoAfter = computed(() => !bus.value && !!props.signal.auto_after_fader);
+// The "pre" gap (between a virtual automixer and the fader) exists only when the auto gain is before the fader.
+const autoBefore = computed(() => virtualAuto.value && !autoAfter.value);
 
 // The blocks of the flow (no direct outs, no units on a direct out's path) with their chain index. Gap k
 // (0 … M) is before main block k (M: the chain's end); its chain position is where a block dropped there
@@ -51,7 +55,7 @@ const gapOf = (tap) => {
   const [fe, le] = span("eq");
   const [fd, ld] = span("dynamics");
   const marked = faderK.value >= 0;
-  const pre = virtualAuto.value ? "pre" : marked ? faderK.value : M.value;
+  const pre = autoBefore.value ? "pre" : marked ? faderK.value : M.value;
   return { input: "in", "pre-eq": fe, "post-eq": le, "pre-dynamics": fd, "post-dynamics": ld, "pre-fader": pre, "post-fader": marked ? M.value : "fader", "post-pan": "pan" }[tap] ?? "fader";
 };
 /** The tap that a drop on gap `g` sets (null: none there). */
@@ -61,7 +65,7 @@ function tapAt(g) {
   if (g === "pan") return "post-pan";
   if (g === "pre") return "pre-fader";
   if (faderK.value >= 0 && g === M.value) return "post-fader";
-  if (!virtualAuto.value && g === (faderK.value >= 0 ? faderK.value : M.value)) return "pre-fader";
+  if (!autoBefore.value && g === (faderK.value >= 0 ? faderK.value : M.value)) return "pre-fader";
   if (g > 0) return { after: mains.value[g - 1].n.id };
   if (span("eq")[0] === 0) return "pre-eq";
   if (span("dynamics")[0] === 0) return "pre-dynamics";
@@ -101,14 +105,20 @@ const doutsAt = (g) => douts.value.filter((d) => d.gap === g);
 // The flow, left to right: stages (fixed ones and the blocks) with a gap between each two.
 const stages = computed(() => {
   const st = bus.value ? [{ label: "Sum" }] : [{ label: "Input" }, { gap: "in" }, { label: "Trim" }];
+  // Without an automixer node the auto gain acts before the fader, on a strip made since 1.7.0 after it.
+  const before = autoBefore.value;
+  const after = virtualAuto.value && autoAfter.value;
   mains.value.forEach(({ n, idx }, k) => {
-    if (virtualAuto.value && k === faderK.value) st.push({ gap: k }, { label: "Automixer", virtual: "auto" }, { gap: "pre" }, { node: n, i: idx });
+    if (before && k === faderK.value) st.push({ gap: k }, { label: "Automixer", virtual: "auto" }, { gap: "pre" }, { node: n, i: idx });
+    else if (after && k === faderK.value) st.push({ gap: k }, { node: n, i: idx }, { label: "Automixer", virtual: "auto" });
     else st.push({ gap: k }, { node: n, i: idx });
   });
   st.push({ gap: M.value });
   if (faderK.value < 0) {
-    if (virtualAuto.value) st.push({ label: "Automixer", virtual: "auto" }, { gap: "pre" });
-    st.push({ label: "Fader", virtual: "fader" }, { gap: "fader" });
+    if (before) st.push({ label: "Automixer", virtual: "auto" }, { gap: "pre" });
+    st.push({ label: "Fader", virtual: "fader" });
+    if (after) st.push({ label: "Automixer", virtual: "auto" });
+    st.push({ gap: "fader" });
   }
   if (!bus.value) st.push({ label: "Pan" }, { gap: "pan" });
   st.push({ label: "Out" });

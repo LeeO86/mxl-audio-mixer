@@ -339,8 +339,6 @@ const reachable = computed(() => {
 /** A new send at the server's defaults: 0 dB from the source's output (a strip post-pan, a bus post-fader). */
 export const addSend = (from, to) =>
   act(() => api.put(`/api/v1/sends/${encodeURIComponent(from)}/${encodeURIComponent(to)}`, {}), `Send ${signalOf(from)?.name || from} → ${signalOf(to)?.name || to} added at 0 dB.`);
-/** A subgroup bus takes its sends post-fader at 0 dB; their level is locked. */
-export const isSubgroup = (id) => !!buses.value.find((b) => b.id === id)?.subgroup;
 
 /** Send everything pending now (before an action that depends on it). */
 export function flush() {

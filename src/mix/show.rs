@@ -539,6 +539,7 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            auto_after_fader: false,
             preamp: Default::default(),
             patch_b: Vec::new(),
             input_set: Default::default(),

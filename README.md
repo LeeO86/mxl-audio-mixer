@@ -120,7 +120,7 @@ next strip or bus, its place ("2 of 12"), node count and latency under the selec
 tile of the flow (dashed while it follows the chain): units after it run
 post-fader, a click on a palette unit puts it before the fader; the **Flow** group
 of the palette has the fader, direct outs, inserts and the automixer (an automixed
-signal without one shows it dashed before the fader, drag it to place it); EQ curve with band handles (a double-click resets a band;
+signal without one shows it dashed before the fader, on a strip made since 1.7.0 after it; drag it to place it); EQ curve with band handles (a double-click resets a band;
 high- and low-pass bands with their slope), one band's controls at a time, filter,
 dynamics transfer curves with the live level, de-esser listen, keys, the surround
 panner's position pad (the dot's distance from the centre is the spread; the height a slider beside it); every
@@ -213,7 +213,8 @@ widget's browser microphone needs an HTTPS page and a frame with
 
 ## MIDI control
 
-**MIDI devices…** in a strip or bus menu connects MIDI control surfaces in the browser (Web
+**MIDI devices…** in a strip or bus menu (or the small green dot in the console's toolbar, shown
+while a controller is connected) connects MIDI control surfaces in the browser (Web
 MIDI): nothing runs on the server, the browser makes the same API calls as the
 console, so every desk position can have its own surface. Web MIDI needs a secure
 page: https (the platform serves the mixer behind its HTTPS proxy) or `localhost`;
@@ -660,6 +661,9 @@ an id gets `strip-<n>` or `bus-<n>`.
     its own. `unlinked` (default `false`) only tells the console whether a member
     moves the strip or its own offset. Snapshots recall the member offsets by
     class (fader, trim, mute).
+  - `auto_after_fader` (1.7.0, written only when `true`): the default auto gain
+    (no `auto` node) acts after the fader. Set when a strip is created; read-only
+    in the API; an older strip keeps it before the fader.
   - The mix has `schema` (1.6.0: 16; absent in older shows): a show without it is
     upgraded once at load and import (a 1.5 panner node, above), and what that
     changes is listed in `load_warnings` as entries starting "1.5 show: "
@@ -671,15 +675,12 @@ an id gets `strip-<n>` or `bus-<n>`.
   below (`subgroup: true` is the same and still taken; written beside the type for older
   versions); a 1.6 show's subgroup and mix-minus buses get `subgroup` and `minus` at load;
   `compensate` (delay compensation, default `true`). A **subgroup** bus
-  (`subgroup: true`) takes every send into it from its source's output (a strip's
-  post-pan, a bus's post-fader) at 0 dB, whatever the send's `tap` and `gain_db`
-  say: its fader is the group level. Every change stores its sends so (also a
-  recall, an import or the remote link; making a bus a subgroup is ramped), so the
-  API shows what is heard; clearing the flag leaves them at 0 dB. A send's `mute`
-  and `phase` still apply, and a PUT of another level or tap into it is refused
-  (400). The `group` operation makes subgroups. A mix-minus `of` a subgroup takes
-  those sends as the subgroup does (0 dB from the source's output). A show with a
-  subgroup cannot be loaded by 1.3.0. A **mix-minus** bus (N-1, §5)
+  (`subgroup: true`, the same as `type: "subgroup"`) is a label since 1.7.0: its
+  sends are taken as stored, with any tap and level (1.6 locked them at 0 dB from
+  the source's output and stored them so, so an older show sounds the same). The
+  `group` operation makes a subgroup with its sends at 0 dB post-pan. A rollback to
+  1.6 locks a subgroup's sends again. A show with a subgroup cannot be loaded by
+  1.3.0. A **mix-minus** bus (N-1, §5)
   has `minus: {"of": "<bus>", "without": [ids]}`: besides its own sends it takes
   every send into `of`, as it is (tap, level, mute, phase), except those from
   `without`; its own send from a source wins. It follows `of` without a plan swap.
@@ -951,7 +952,9 @@ The link (`/api/v1/link` on the slave's `WEB_PORT`):
 The control side runs them every 10 ms; they drive one gain per strip or bus
 and channel (its *auto gain*: auto-level × auto-mix × each channel's deepest
 duck): where its chain has an `auto` node (placed like any processing node, one
-per chain), else after the chain, before the fader. Pre-fader sends carry it;
+per chain), else after the chain, before the fader; on a strip made since 1.7.0
+(`auto_after_fader`) after the fader instead (its level is still measured before the
+fader). Before the fader, pre-fader sends carry it;
 the operator's fader multiplies with it. They are part of the mix (`vad`,
 `automixes`, `ducks`, `autolevels`), the show file and snapshots (section
 `auto`); they change gains, never the plan (adding or removing a member, target
@@ -1329,7 +1332,7 @@ exit 143, deregistered, own domain removed; connections survive a restart),
 re-created writers, a writer 30 ms late), `tests/integration/mix.sh` (the mix
 end to end: sample-exact output checks with `mxl-mixer-probe`, plan swaps that
 leave other paths untouched, meters, the NMOS sender, a restart with a downstream
-reader, unpublish, loop rejection, a subgroup's locked sends, a deleted bus's
+reader, unpublish, loop rejection, a subgroup as a label, a deleted bus's
 references, a strip's direct out, the taps of a strip and a bus),
 `tests/integration/processing.sh` (EQ
 sample-exact, ramped parameters without a plan swap, bypass, high-pass, compressor

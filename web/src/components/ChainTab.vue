@@ -33,7 +33,8 @@ const groups = computed(() => {
 });
 
 // The flow (C3, C6): the fader node, or a virtual fader tile at the end; an automixed (or ducked,
-// auto-levelled) signal without an automixer node shows a virtual one just before the fader. Dragging a
+// auto-levelled) signal without an automixer node shows a virtual one just before the fader (a strip made since
+// 1.7.0: just after it). Dragging a
 // virtual tile (or a unit onto "after the fader") makes the node.
 const faderAt = computed(() => chain.value.findIndex((n) => n.type === "fader"));
 const isAuto = computed(() => {
@@ -41,6 +42,8 @@ const isAuto = computed(() => {
   return automixes.value.some((a) => a.members.some((m) => m.signal === id)) || ducks.value.some((d) => d.targets.includes(id)) || autolevels.value.some((l) => l.signal === id);
 });
 const virtualAuto = computed(() => isAuto.value && !chain.value.some((n) => n.type === "auto"));
+// A strip made since 1.7.0 has its default auto gain after the fader (`auto_after_fader`).
+const autoAfter = computed(() => !isBus(sig.value?.id) && !!sig.value?.auto_after_fader);
 const paletteDisabled = (type) => chain.value.length >= 32 || ((type === "auto" || type === "fader") && chain.value.some((n) => n.type === type));
 const forBus = (type) => !(NODE_TYPES[type].strip && isBus(sig.value?.id));
 
@@ -341,7 +344,7 @@ const position = computed(() => `${at.value + 1} of ${signals.value.length}`);
             <NodeEditor :signal="sig.id" :node="n" />
           </div>
         </div>
-        <div v-if="virtualAuto" class="nodecard virtual closed" :data-drop="faderAt >= 0 ? faderAt : chain.length" :class="{ over: drag.active && drag.over === (faderAt >= 0 ? faderAt : chain.length) }" data-virtual="auto">
+        <div v-if="virtualAuto && !autoAfter" class="nodecard virtual closed" :data-drop="faderAt >= 0 ? faderAt : chain.length" :class="{ over: drag.active && drag.over === (faderAt >= 0 ? faderAt : chain.length) }" data-virtual="auto">
           <div class="nhead" title="The automixer acts here, just before the fader: drag it elsewhere in the flow" @pointerdown="pointerDown($event, 'virt:auto', 'Automixer')">
             <span class="ntitle">Automixer</span><span class="muted small">before the fader · drag to place</span>
           </div>
@@ -349,6 +352,11 @@ const position = computed(() => `${at.value + 1} of ${signals.value.length}`);
         <div v-if="faderAt < 0" class="nodecard virtual closed" :data-drop="chain.length" :class="{ over: drag.active && drag.over === chain.length }" data-virtual="fader">
           <div class="nhead" title="The fader follows the chain: drag it into the chain to run units after it (post-fader)" @pointerdown="pointerDown($event, 'virt:fader', 'Fader')">
             <span class="ntitle">Fader</span><span class="muted small">after the chain · drag to place</span>
+          </div>
+        </div>
+        <div v-if="virtualAuto && autoAfter" class="nodecard virtual closed" :data-drop="faderAt < 0 ? 'post' : chain.length" data-virtual="auto">
+          <div class="nhead" title="The automixer acts here, just after the fader: drag it elsewhere in the flow" @pointerdown="pointerDown($event, 'virt:auto', 'Automixer')">
+            <span class="ntitle">Automixer</span><span class="muted small">after the fader · drag to place</span>
           </div>
         </div>
         <div class="dropzone" :data-drop="faderAt < 0 ? 'post' : chain.length" :class="{ over: drag.active && drag.over === (faderAt < 0 ? 'post' : chain.length) }">

@@ -13,7 +13,7 @@ import SurroundPad from "./SurroundPad.vue";
 import { fmtPan } from "../api.js";
 import { channelLabels } from "../console.js";
 import { sendPanBed } from "../sendpan.js";
-import { isSubgroup, patchSignal, sends, signalOf } from "../store.js";
+import { patchSignal, sends, signalOf } from "../store.js";
 
 const props = defineProps({ signal: { type: Object, required: true } });
 const s = computed(() => props.signal);
@@ -22,7 +22,7 @@ const open = ref(false);
 // The widest surround bus a post-pan send of the strip feeds (the panner pans into each in its layout),
 // as the server's Mix::strip_surround: not a send whose own pan applies (B6), not one with a block delay.
 const LAYOUTS = ["7.1.4", "5.1.4", "7.1", "5.1"];
-const postPan = computed(() => sends.value.filter((x) => x.from === s.value.id && (x.tap === "post-pan" || isSubgroup(x.to)) && LAYOUTS.includes(signalOf(x.to)?.format)));
+const postPan = computed(() => sends.value.filter((x) => x.from === s.value.id && x.tap === "post-pan" && LAYOUTS.includes(signalOf(x.to)?.format)));
 const layouts = computed(() => {
   const set = new Set(postPan.value.filter((x) => !x.block_delay && !(x.pan && sendPanBed(x))).map((x) => signalOf(x.to)?.format));
   return LAYOUTS.filter((f) => set.has(f));

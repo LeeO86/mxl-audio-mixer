@@ -201,6 +201,11 @@ pub struct Strip {
     /// moves them all and keeps their offsets.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlinked: bool,
+    /// The default auto gain (automix, ducking, auto-level; no automixer node)
+    /// acts after the fader (1.7.0). Set on a strip made since 1.7.0; an older
+    /// strip keeps it before the fader. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_after_fader: bool,
     /// The mic preamp of its source (D6, 1.7.0): stored only, written when
     /// not the default.
     #[serde(default, skip_serializing_if = "Preamp::is_default")]
@@ -483,6 +488,7 @@ impl Strip {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            auto_after_fader: false,
             preamp: Default::default(),
             patch_b: Vec::new(),
             input_set: InputSet::A,
@@ -1912,12 +1918,10 @@ impl Mix {
     /// Every send the plan has: the sends, and those mix-minus buses mirror (a
     /// bus's own send from a source wins over the mirrored one).
     pub fn all_sends(&self) -> Vec<Send> {
-        let mut all: Vec<Send> = self.sends.iter().map(|s| self.locked(s.clone())).collect();
-        all.extend(self.mirrored().map(|(bus, s)| {
-            self.locked(Send {
-                to: bus.to_string(),
-                ..self.locked(s.clone())
-            })
+        let mut all: Vec<Send> = self.sends.clone();
+        all.extend(self.mirrored().map(|(bus, s)| Send {
+            to: bus.to_string(),
+            ..s.clone()
         }));
         all
     }
@@ -1936,30 +1940,6 @@ impl Mix {
             b.kind = Some(t);
             b.subgroup = t == BusType::Subgroup;
         }
-    }
-
-    /// Whether `id` is a subgroup bus (C12).
-    pub fn is_subgroup(&self, id: &str) -> bool {
-        self.bus(id).is_some_and(|b| b.subgroup)
-    }
-
-    /// Store every send into a subgroup as the plan takes it (C12, D186).
-    pub fn lock_subgroup_sends(&mut self) {
-        if !self.buses.iter().any(|b| b.subgroup) {
-            return;
-        }
-        let locked: Vec<Send> = self.sends.iter().map(|s| self.locked(s.clone())).collect();
-        self.sends = locked;
-    }
-
-    /// A send as the plan takes it: into a subgroup, from the source's output
-    /// tap (a strip's post-pan, a bus's post-fader) at 0 dB (C12).
-    pub fn locked(&self, mut send: Send) -> Send {
-        if self.is_subgroup(&send.to) {
-            send.tap = self.default_tap(&send.from);
-            send.gain_db = Db(0.0);
-        }
-        send
     }
 
     pub fn signal_order(&self) -> Result<Vec<&str>, String> {
@@ -2289,6 +2269,7 @@ pub(crate) mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            auto_after_fader: false,
             preamp: Default::default(),
             patch_b: Vec::new(),
             input_set: Default::default(),
@@ -2783,35 +2764,23 @@ pub(crate) mod tests {
         assert_eq!(mix.validate(1, 48), Ok(()));
     }
 
-    /// C12: sends into a subgroup are taken post-pan at 0 dB.
+    /// D326 (1.7.0): a subgroup is a label: its sends are taken as stored
+    /// (1.6 locked them post-pan at 0 dB; what 1.6 saved is that, so the sound
+    /// of an older show does not change).
     #[test]
-    fn subgroup_sends_are_locked() {
+    fn subgroup_sends_are_as_stored() {
         let mut mix = Mix::default();
         mix.strips.push(strip("vox", Format::Mono));
         mix.buses.push(bus("sub", Format::Stereo));
-        mix.buses.push(bus("main", Format::Stereo));
         mix.sends.push(Send {
             tap: Tap::PreFader,
             gain_db: Db(-12.0),
             ..send("vox", "sub")
         });
-        mix.sends.push(Send {
-            gain_db: Db(-3.0),
-            ..send("sub", "main")
-        });
-        assert_eq!(mix.all_sends(), mix.sends);
         mix.buses[0].subgroup = true;
-        let all = mix.all_sends();
-        assert_eq!((&all[0].tap, all[0].gain_db), (&Tap::PostPan, Db(0.0)));
-        assert_eq!(all[1], mix.sends[1], "sends out of a subgroup are free");
-        // Stored as heard, and kept so when the flag is cleared.
-        mix.lock_subgroup_sends();
-        assert_eq!(mix.sends, all);
-        mix.buses[0].subgroup = false;
-        mix.lock_subgroup_sends();
-        assert_eq!(mix.all_sends(), all);
-        let json = serde_json::to_value(&mix.buses[1]).unwrap();
-        assert!(json.get("subgroup").is_none(), "not written while off");
+        assert_eq!(mix.all_sends(), mix.sends);
+        let json = serde_json::to_value(&mix.buses[0]).unwrap();
+        assert_eq!(json["subgroup"], serde_json::json!(true));
     }
 
     /// D1 (1.7.0): a 1.6 show's subgroup and mix-minus get their type; the

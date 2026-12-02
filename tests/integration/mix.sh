@@ -60,42 +60,36 @@ sleep 0.2
 probe 1 1:1:1 2:1:0
 pass "pan hard left, send deleted: L = tone 1, R = silence"
 
-# A subgroup (C12): vox reaches main through sub; its send there says pre-fader
-# −12 dB, but a subgroup takes it after the fader and pan at 0 dB.
+# A subgroup (D326, 1.7.0): a label only. vox reaches main through sub with a
+# pre-fader send at −12 dB; making sub a subgroup keeps that send as it is.
 curl -fsS -X DELETE "$WEB/api/v1/sends/vox/main"
 api POST /api/v1/buses '{"id": "sub", "name": "Sub", "format": "stereo"}' >/dev/null
 api PUT /api/v1/sends/vox/sub '{"tap": "pre-fader", "gain_db": -12}' >/dev/null
 api PUT /api/v1/sends/sub/main >/dev/null
 api PATCH /api/v1/strips/vox '{"fader_db": -6.0206}' >/dev/null
-api POST /api/v1/snapshots '{"id": "before-sub"}' >/dev/null
 api PATCH /api/v1/buses/sub '{"subgroup": true}' >/dev/null
 sleep 0.2
-probe 1 1:1:0.5 2:1:0
-locked() { [[ "$(json "$WEB/api/v1/sends/vox/sub" "(d['tap'], d['gain_db'])")" == "('post-pan', 0.0)" ]]; }
-locked || fail "the send into the subgroup was not locked"
-# A recall of the send at −12 dB stores and plays the locked send.
-api POST /api/v1/snapshots/before-sub/recall '{}' >/dev/null
-sleep 0.2
-locked || fail "a recall stored another level into the subgroup"
-probe 1 1:1:0.5 2:1:0
-curl -fsS -X DELETE "$WEB/api/v1/snapshots/before-sub"
-# Clearing the flag keeps the send at 0 dB post-pan.
-api PATCH /api/v1/buses/sub '{"subgroup": false}' >/dev/null
-locked || fail "clearing the flag changed the send"
-api PATCH /api/v1/buses/sub '{"subgroup": true}' >/dev/null
+stored() { [[ "$(json "$WEB/api/v1/sends/vox/sub" "(d['tap'], d['gain_db'])")" == "('pre-fader', -12.0)" ]]; }
+stored || fail "making sub a subgroup changed its send"
+# Pre-fader −12 dB (0.251), before the pan: mono into stereo at −3 dB on both sides (L = R = tone 1 × 0.178).
+probe 1 1:1:0.1776 2:1:0.1776
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' "$WEB/api/v1/sends/vox/sub" -d '{"gain_db": -6}')
-[[ "$code" == 400 ]] || fail "a send level into a subgroup answered $code"
+[[ "$code" == 200 ]] || fail "a send level into a subgroup answered $code"
+api PUT /api/v1/sends/vox/sub '{"tap": "post-pan", "gain_db": 0}' >/dev/null
+sleep 0.2
+probe 1 1:1:0.5 2:1:0
 api PUT /api/v1/sends/vox/sub '{"mute": true}' >/dev/null
 sleep 0.2
 probe 1 1:1:0 2:1:0
 api PUT /api/v1/sends/vox/sub '{"mute": false}' >/dev/null
-# The group operation makes a subgroup: a send level into it is refused too.
+# The group operation makes a subgroup with its sends post-pan at 0 dB.
 group=$(api POST /api/v1/operations/group '{"strips": ["music"]}' | python3 -c "import json,sys; print(json.load(sys.stdin)['buses'][0])")
 [[ "$(json "$WEB/api/v1/buses/$group" "d.get('subgroup')")" == True ]] || fail "the group operation made no subgroup"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' "$WEB/api/v1/sends/music/$group" -d '{"gain_db": -6}')
-[[ "$code" == 400 ]] || fail "a send level into a group answered $code"
+[[ "$(json "$WEB/api/v1/sends/music/$group" "(d['tap'], d['gain_db'])")" == "('post-pan', 0.0)" ]] || fail "the group's send is not post-pan at 0 dB"
 curl -fsS -X DELETE "$WEB/api/v1/buses/$group"
-pass "subgroup: its send post-pan at 0 dB (L = tone 1 × −6 dB fader), stored so after a recall and after clearing the flag, level locked (400, also in a group), mute kept"
+# A strip made since 1.7.0 has its default auto gain after the fader.
+[[ "$(json "$WEB/api/v1/strips/vox" "d.get('auto_after_fader')")" == True ]] || fail "a new strip has no auto_after_fader"
+pass "subgroup: a label (its send stays pre-fader −12 dB, L = R = tone 1 × 0.178; level and tap free; mute), the group operation sends post-pan at 0 dB; a new strip: auto gain after the fader"
 
 # Bus types (D1, 1.7.0): a label; "subgroup" is the old flag, the others route as
 # any bus (any bus feeds any other, without a loop).

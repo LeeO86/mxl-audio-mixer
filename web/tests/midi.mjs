@@ -153,6 +153,10 @@ try {
   if (at("vox") !== 0 || at("gtr") !== 1) throw new Error(`the bank starts ${surface.map((x) => x.id).join(", ")}`);
   await page.locator("[data-midi-bank]", { hasText: `1–${Math.min(8, surface.length)} of ${surface.length}` }).waitFor();
   await page.getByRole("dialog").screenshot({ path: `${out}/midi-panel.png` });
+  // Connected: a small green dot in the console toolbar (follow-up of 1.7.0 A13), a click opens the dialog.
+  await page.keyboard.press("Escape");
+  await page.locator("[data-midi-dot]").click();
+  await page.getByRole("button", { name: "Connect MIDI" }).or(page.locator("[data-midi-bank]")).first().waitFor();
 
   // Mackie Control: vox and gtr are its first two strips; the first bus (main) is on the master fader.
   await send("PATCH", "/api/v1/strips/vox", { pan: 0 });
