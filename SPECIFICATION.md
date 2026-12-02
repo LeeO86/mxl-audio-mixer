@@ -810,6 +810,71 @@ input patch), remote link (§13), settings (G1, G10).
   fader, mute, PFL, AFL or pan), with feedback to the device. Mappings are kept per
   browser and exported/imported as JSON.
 
+#### 12.4.1 Desk-bridge API (1.7.0)
+
+A control desk (e.g. a Fairlight desk bridge) drives the mixer through the same REST API and
+`/api/v1/events` WebSocket as the web UI. 1.7.0 adds what such a bridge needs. Old shows load
+unchanged and old clients keep working: every new field has a default that is not written.
+
+- **Bus type (D1).** `type` on every bus: `main` (default), `subgroup`, `aux`, `matrix`,
+  `minus`. A label for the operator and the desk: routing is the same for all types (any bus
+  feeds any other; the loop rule stays). Only what existed before stays bound to it: a
+  `subgroup` takes its sends post-fader at 0 dB (C12; `"subgroup": true|false` is still taken and
+  sets the type), a mix-minus follows its `minus` (which does not depend on the type). A 1.6
+  show's subgroup and mix-minus buses get `subgroup` and `minus` at load. Every bus in `GET
+  /api/v1/buses`, the mix and its events carries `type`.
+
+  ```
+  PATCH /api/v1/buses/aux1   {"type": "aux"}
+  POST  /api/v1/buses        {"id": "mtx", "name": "Matrix", "format": "stereo", "type": "matrix"}
+  PATCH /api/v1/buses/mtx    {"type": "sum"}          → 400 (unknown type)
+  ```
+- **EQ band on/off (D2).** `enabled` on each band of an `eq` and a `dynamic-eq` node (default
+  `true`, written only when `false`). An off band passes the signal as it is and keeps its values;
+  switching fades the band over the parameter ramp (no click).
+
+  ```
+  PATCH /api/v1/strips/vox/chain/eq-1
+  {"bands": [{"type": "bell", "freq_hz": 1000, "q": 1, "gain_db": 6, "enabled": false},
+             {"type": "high-pass", "freq_hz": 80, "q": 0.7, "slope_db_per_oct": 24}]}
+  ```
+  (`bands` is a list: a merge patch replaces it as a whole.)
+- **Shared selection (D4).** One selected strip or bus per mix, or none; not saved (empty after a
+  restart). A deleted signal leaves it. The desk's SEL and the web UI's selection are the same
+  while the web UI's "Web UI follows hardware" is on (default; per browser). Several faders linked
+  by SEL go through `PATCH /api/v1/signals` as before.
+
+  ```
+  GET /api/v1/selection                  → {"signal": null}
+  PUT /api/v1/selection {"signal": "vox"} → {"signal": "vox"}   (404 for an unknown id)
+  PUT /api/v1/selection {"signal": null}  → {"signal": null}
+  event: {"type": "selection", "signal": "vox"}   (on connect and at every change)
+  ```
+- **Empty bank places (D5).** In `layouts[].pages[].signals` a `null` is an empty place (a text
+  starting with ":", e.g. `":blank"`, is read as `null`). The console leaves a gap there; deleting
+  a signal turns its places into `null`, so the faders after it do not move. Saved for older
+  versions, a bank is written without its empty places and exactly in `signals_exact` beside it.
+
+  ```
+  PUT /api/v1/layouts
+  [{"name": "Desk", "pages": [{"name": "Bank 1", "signals": ["vox", null, ":blank", "gtr", "main"]}]}]
+  → stored as ["vox", null, null, "gtr", "main"]
+  ```
+- **Mic preamp (D6).** `preamp` on every strip: `{"gain_db": 0 … 70 (whole dB, default 0),
+  "phantom": false}`, written only when not the default. **Stored only:** the mixer does not apply
+  it to the audio and sends it nowhere; it is kept for the desk and the operators and later mapped
+  to stageboxes (OSC / IS-12). `trim_db` stays the strip's own gain. A PATCH merges; snapshots
+  recall it with the trim class; it is in the mix events.
+
+  ```
+  PATCH /api/v1/strips/vox {"preamp": {"gain_db": 42}}
+  PATCH /api/v1/strips/vox {"preamp": {"phantom": true}}   → {"gain_db": 42, "phantom": true}
+  PATCH /api/v1/strips/vox {"preamp": {"gain_db": 80}}     → 400
+  ```
+- **Live UI (D3).** A change from the desk or the API shows in every browser within one event
+  (≤ 40 ms server side plus drawing; measured by `web/tests/live17.mjs`, p95 below 250 ms on a
+  console-sized show): pushed mixes are patched into the shown one, so only what changed is drawn.
+
 ### 12.5 Snapshots and show files
 
 - **Show file** = complete configuration (graph, strips, routing, logic, layouts,

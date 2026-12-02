@@ -59,6 +59,18 @@ pub struct EqBand {
     /// High- and low-pass bands: 12, 24, 36 or 48 dB/oct (others: unused).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope_db_per_oct: Option<u32>,
+    /// Off (D2, 1.7.0): the band does nothing and keeps its values. Written
+    /// only when off.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub enabled: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(v: &bool) -> bool {
+    *v
 }
 
 impl EqBand {
@@ -110,6 +122,9 @@ pub struct DynamicBand {
     pub ratio: f64,
     pub attack_ms: f64,
     pub release_ms: f64,
+    /// Off (D2, 1.7.0), as [`EqBand::enabled`].
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -840,9 +855,11 @@ impl ProcKind {
     /// The smoothed parameters, in a fixed order per type.
     pub fn values(&self) -> Vec<f32> {
         let v: Vec<f64> = match self {
+            // Then each band on (1) or off (0), smoothed: switched without a click (D2).
             Self::Eq { bands } => bands
                 .iter()
                 .flat_map(|b| [b.freq_hz, b.q, b.gain_db])
+                .chain(bands.iter().map(|b| f64::from(u8::from(b.enabled))))
                 .collect(),
             Self::Filter { freq_hz, .. } => vec![*freq_hz],
             Self::DynamicEq { bands } => bands
@@ -858,6 +875,7 @@ impl ProcKind {
                         b.release_ms,
                     ]
                 })
+                .chain(bands.iter().map(|b| f64::from(u8::from(b.enabled))))
                 .collect(),
             Self::Compressor {
                 threshold_db,
@@ -1131,7 +1149,11 @@ mod tests {
         assert!(!p.bypass);
         assert_eq!(p.kind.type_name(), "eq");
         assert_eq!(validate(std::slice::from_ref(&p)), Ok(()));
-        assert_eq!(p.values(), vec![1.0, 1000.0, 1.0, 3.0]);
+        assert_eq!(
+            p.values(),
+            vec![1.0, 1000.0, 1.0, 3.0, 1.0],
+            "wet, the band, its on (D2)"
+        );
         let back = serde_json::to_value(&p).unwrap();
         assert_eq!(back["type"], "eq");
         assert_eq!(back["bands"][0]["type"], "bell");

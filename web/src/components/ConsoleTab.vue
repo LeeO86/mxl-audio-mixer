@@ -24,7 +24,7 @@ import { api } from "../api.js";
 import { numbered } from "../console.js";
 import { consoleUi } from "../consoleui.js";
 import { midi, stopLearn, targetText } from "../midi.js";
-import { act, buses, clearSelection, live, muteGroups, patchMuteGroup, select, selection, spill, store, stored, strips, vcaOf, vcaSignals, vcas } from "../store.js";
+import { act, buses, clearSelection, follow, live, muteGroups, patchMuteGroup, select, selection, setFollow, spill, store, stored, strips, vcaOf, vcaSignals, vcas } from "../store.js";
 
 const emit = defineEmits(["open"]);
 
@@ -69,7 +69,8 @@ const shown = computed(() => {
   }
   if (layout.value) {
     const p = layout.value.pages[Math.min(page.value, layout.value.pages.length - 1)];
-    return (p?.signals || []).map(byId).filter(Boolean);
+    // An empty place (D5, also a deleted signal's) stays a gap: the faders after it do not move up.
+    return (p?.signals || []).map((id, i) => (id && byId(id)) || { id: `:gap-${i}`, gap: true });
   }
   return banked.value.slice(page.value * bankSize.value, (page.value + 1) * bankSize.value);
 });
@@ -79,7 +80,7 @@ const besides = computed(() => view.value === "all");
 const shownBuses = computed(() => (besides.value && !spilled.value ? buses.value.filter((b) => !shown.value.includes(b)) : []));
 const shownVcas = computed(() => (besides.value || spilled.value ? vcas.value : []));
 // The console's order, for a Shift-click range (B1).
-watchEffect(() => (selection.order = [...shown.value, ...shownBuses.value].map((x) => x.id)));
+watchEffect(() => (selection.order = [...shown.value, ...shownBuses.value].filter((x) => !x.gap).map((x) => x.id)));
 const selectedCount = computed(() => selection.ids.filter((id) => byId(id)).length);
 
 // Moving a strip or bus (B2) by its grip, with the mouse or a finger: dropped on another one, it takes
@@ -115,10 +116,15 @@ async function moveTo(id, over) {
     const l = layoutsNew.find((x) => x.name === layout.value.name);
     const p = l.pages[Math.min(page.value, l.pages.length - 1)];
     const from = p.signals.indexOf(id);
-    const to = p.signals.indexOf(over);
+    const gap = over.startsWith(":gap-") ? Number(over.slice(5)) : -1;
+    const to = gap >= 0 ? gap : p.signals.indexOf(over);
     if (from < 0 || to < 0) return;
-    p.signals.splice(from, 1);
-    p.signals.splice(to, 0, id);
+    // Onto a gap (D5): into its place, its own place left empty.
+    if (gap >= 0) [p.signals[from], p.signals[to]] = [null, id];
+    else {
+      p.signals.splice(from, 1);
+      p.signals.splice(to, 0, id);
+    }
     await act(() => api.put("/api/v1/layouts", layoutsNew));
     return;
   }
@@ -243,11 +249,16 @@ const emptyMenu = ref(""); // "strip" or "bus"
     </div>
   </Teleport>
   <div class="toolbar">
-    <div v-if="selectedCount > 1" class="group selinfo" data-selection>
-      <span><strong>{{ selectedCount }}</strong> selected: linked</span>
-      <button class="btn small secondary" title="keep only the strip of the processing view" @click="clearSelection">Clear</button>
+    <div v-if="selectedCount > 0" class="group selinfo" data-selection>
+      <span><strong>{{ selectedCount }}</strong> selected<template v-if="selectedCount > 1">: linked</template></span>
+      <button class="btn small secondary" title="select nothing" @click="clearSelection">Clear</button>
     </div>
     <span class="spacer"></span>
+    <div class="group">
+      <label class="check" title="on: this browser shows the selection of the desk and other clients and shares its own; off: it keeps its own" data-follow-hardware
+        ><input type="checkbox" :checked="follow.on" @change="setFollow($event.target.checked)" /> Web UI follows hardware</label
+      >
+    </div>
     <div class="group">
       <button class="btn secondary" :aria-pressed="panelOpen('groups')" @click="togglePanel('groups')">VCAs &amp; groups</button>
       <button class="btn secondary" :aria-pressed="panelOpen('midi')" :class="{ on: midi.state === 'ready' }" title="MIDI control surfaces: Mackie Control, MIDI learn" @click="togglePanel('midi')">MIDI</button>
@@ -324,8 +335,9 @@ const emptyMenu = ref(""); // "strip" or "bus"
         </section>
       </div>
       <div v-for="s in shown" :key="s.id" class="slot" :class="{ over: moving?.over === s.id, lifted: moving?.id === s.id }" :data-slot="s.id">
+        <section v-if="s.gap" class="strip placeholder gap" data-gap :title="'an empty place of the bank (Edit views…)'"></section>
         <div
-          v-if="!spilled"
+          v-else-if="!spilled"
           class="grip"
           role="button"
           tabindex="0"
@@ -334,7 +346,8 @@ const emptyMenu = ref(""); // "strip" or "bus"
           @pointerdown="gripDown($event, s.id)"
           @keydown="gripKey($event, s.id)"
         ></div>
-        <VcaStrip v-if="isVcaId(s.id)" :vca="s" />
+        <template v-if="s.gap"></template>
+        <VcaStrip v-else-if="isVcaId(s.id)" :vca="s" />
         <Strip v-else :signal="s" :bus="isBusId(s.id)" :scale="scale" :alignment="alignment" @open="emit('open', $event)" />
       </div>
       <div v-if="!shown.length && (layout || spilled)" class="empty">This bank is empty.</div>

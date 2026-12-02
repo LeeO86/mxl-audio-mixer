@@ -653,13 +653,11 @@ impl Processor {
                 ..
             } => {
                 let mut at = 0;
+                let n = types.len();
                 for (b, (t, order)) in types.iter().enumerate() {
                     let (f, q, g) = (p(1 + 3 * b), p(2 + 3 * b), p(3 + 3 * b));
-                    let single = match t {
-                        BandType::Bell => biquad::bell(f, q, g),
-                        BandType::LowShelf => biquad::low_shelf(f, q, g),
-                        BandType::HighShelf => biquad::high_shelf(f, q, g),
-                        BandType::Notch => biquad::notch(f, q),
+                    let start = at;
+                    match t {
                         BandType::HighPass | BandType::LowPass => {
                             for (k, bq) in biquad::butterworth_q(*order).enumerate() {
                                 coefficients[at + k] = if *t == BandType::HighPass {
@@ -669,11 +667,22 @@ impl Processor {
                                 };
                             }
                             at += order / 2;
-                            continue;
                         }
-                    };
-                    coefficients[at] = single;
-                    at += 1;
+                        _ => {
+                            coefficients[at] = match t {
+                                BandType::LowShelf => biquad::low_shelf(f, q, g),
+                                BandType::HighShelf => biquad::high_shelf(f, q, g),
+                                BandType::Notch => biquad::notch(f, q),
+                                _ => biquad::bell(f, q, g),
+                            };
+                            at += 1;
+                        }
+                    }
+                    // A band off (D2) fades to passing the signal as it is.
+                    let on = p(1 + 3 * n + b);
+                    for c in &mut coefficients[start..at] {
+                        *c = c.toward_identity(on);
+                    }
                 }
             }
             Kind::Filter {
@@ -892,6 +901,12 @@ impl Processor {
                 let mut most = 0f64;
                 for b in 0..*bands {
                     let o = 1 + 7 * b;
+                    // A band off (D2): nothing, its values kept; fading: its bell blended.
+                    let on = p(1 + 7 * *bands + b);
+                    if on <= 0.0 {
+                        band_reduction[b] = 0.0;
+                        continue;
+                    }
                     let (gain, threshold, ratio) = (p(o + 2), p(o + 3), p(o + 4));
                     let mut env = envelopes[b];
                     for k in 0..block {
@@ -905,8 +920,8 @@ impl Processor {
                     }
                     envelopes[b] = env;
                     most = most.max(-env);
-                    band_reduction[b] = (-env).max(0.0) as f32;
-                    bells[b] = biquad::bell(p(o), p(o + 1), gain + env);
+                    band_reduction[b] = ((-env).max(0.0) * on) as f32;
+                    bells[b] = biquad::bell(p(o), p(o + 1), gain + env).toward_identity(on);
                     for (c, ch) in io.iter_mut().enumerate() {
                         bell_states[b * per + c].run(&bells[b], ch);
                     }
@@ -1490,6 +1505,7 @@ mod tests {
                         q: 1.0,
                         gain_db: 3.0,
                         slope_db_per_oct: None,
+                        enabled: true,
                     })
                     .collect(),
             }),
@@ -1500,6 +1516,7 @@ mod tests {
             q: 0.707,
             gain_db: 0.0,
             slope_db_per_oct: Some(slope),
+            enabled: true,
         };
         time(
             "eq (hp 24, 4 bells, lp 12)",
@@ -1511,6 +1528,7 @@ mod tests {
                         q: 1.0,
                         gain_db: 3.0,
                         slope_db_per_oct: None,
+                        enabled: true,
                     }))
                     .chain(std::iter::once(pass(BandType::LowPass, 16_000.0, 12)))
                     .collect(),
@@ -1887,6 +1905,11 @@ mod tests {
             .collect()
     }
 
+    /// Peak in dBFS of all of `x`.
+    fn peak_db(x: &[f32]) -> f64 {
+        to_db(x.iter().fold(0f64, |m, v| m.max(f64::from(v.abs()))))
+    }
+
     /// Peak in dBFS of the last `secs` seconds.
     fn tail_peak(x: &[f32], secs: f64) -> f64 {
         let from = x.len() - (secs * 48_000.0) as usize;
@@ -2059,6 +2082,7 @@ mod tests {
                     q: 1.0,
                     gain_db: 6.0,
                     slope_db_per_oct: None,
+                    enabled: true,
                 }],
             },
             1,
@@ -2081,6 +2105,68 @@ mod tests {
         );
     }
 
+    /// D2: a band off passes the signal as it is (also a pass band and a
+    /// dynamic EQ band); switched off while running, it fades out.
+    #[test]
+    fn eq_bands_switch_off() {
+        let band = |kind, slope, enabled| EqBand {
+            kind,
+            freq_hz: 1000.0,
+            q: 1.0,
+            gain_db: 6.0,
+            slope_db_per_oct: slope,
+            enabled,
+        };
+        let off = ProcKind::Eq {
+            bands: vec![
+                band(BandType::Bell, None, false),
+                band(BandType::HighPass, Some(48), false),
+            ],
+        };
+        let out = run(&mut proc(off, 1), &[sine(1000.0, -20.0, 1.0)], None);
+        assert!(
+            (tail_peak(&out[0], 0.5) + 20.0).abs() < 0.01,
+            "{}",
+            tail_peak(&out[0], 0.5)
+        );
+        // On, then switched off over 10 ms (value index: wet, 3 per band, then each band's on).
+        let mut eq = proc(
+            ProcKind::Eq {
+                bands: vec![band(BandType::Bell, None, true)],
+            },
+            1,
+        );
+        let out = run(&mut eq, &[sine(1000.0, -20.0, 0.5)], None);
+        assert!((tail_peak(&out[0], 0.2) + 14.0).abs() < 0.05);
+        eq.set_param(4, 0.0, 480);
+        let out = run(&mut eq, &[sine(1000.0, -20.0, 0.5)], None);
+        assert!((tail_peak(&out[0], 0.2) + 20.0).abs() < 0.01);
+        assert!(
+            peak_db(&out[0]) < -13.9,
+            "no overshoot while fading: {}",
+            peak_db(&out[0])
+        );
+        let dynamic = ProcKind::DynamicEq {
+            bands: vec![DynamicBand {
+                freq_hz: 1000.0,
+                q: 2.0,
+                gain_db: 0.0,
+                threshold_db: -40.0,
+                ratio: 8.0,
+                attack_ms: 1.0,
+                release_ms: 50.0,
+                enabled: false,
+            }],
+        };
+        let out = run(&mut proc(dynamic, 1), &[sine(1000.0, -10.0, 1.0)], None);
+        assert!((tail_peak(&out[0], 0.5) + 10.0).abs() < 0.01);
+        // Not written while on.
+        let json = serde_json::to_value(band(BandType::Bell, None, true)).unwrap();
+        assert!(json.get("enabled").is_none());
+        let json = serde_json::to_value(band(BandType::Bell, None, false)).unwrap();
+        assert_eq!(json["enabled"], false);
+    }
+
     #[test]
     fn eq_pass_bands_match_the_filter_node() {
         let band = |kind, f, slope| EqBand {
@@ -2089,6 +2175,7 @@ mod tests {
             q: 0.707,
             gain_db: 0.0,
             slope_db_per_oct: Some(slope),
+            enabled: true,
         };
         for (kind, mode) in [
             (BandType::HighPass, FilterMode::HighPass),
@@ -2141,6 +2228,7 @@ mod tests {
                         q: 1.0,
                         gain_db: 6.0,
                         slope_db_per_oct: None,
+                        enabled: true,
                     },
                     band(BandType::LowPass, 15_000.0, 12),
                 ],
@@ -2376,6 +2464,7 @@ mod tests {
                 ratio: 4.0,
                 attack_ms: 1.0,
                 release_ms: 200.0,
+                enabled: true,
             }],
         };
         let mut d = proc(kind.clone(), 1);

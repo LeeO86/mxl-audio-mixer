@@ -31,6 +31,8 @@ use super::model::{Mix, Tap};
 pub const TAP_EXACT: &str = "tap_exact";
 /// The field beside a strip's `patch` with its exact entries (D1).
 pub const PATCH_EXACT: &str = "patch_exact";
+/// The field beside a layout page's `signals` with its empty places (D5, 1.7.0).
+pub const SIGNALS_EXACT: &str = "signals_exact";
 
 /// A node 1.5.1 knows.
 fn known(p: &Proc) -> bool {
@@ -172,6 +174,18 @@ pub fn for_saving(mix: &Mix) -> Value {
             }
         }
     }
+    // Empty places in a bank (D5): older versions read no `null` there; the
+    // bank without them, exact beside.
+    for (l, layout) in mix.layouts.iter().enumerate() {
+        for (k, p) in layout.pages.iter().enumerate() {
+            if p.signals.iter().all(Option::is_some) {
+                continue;
+            }
+            let page = &mut v["layouts"][l]["pages"][k];
+            page[SIGNALS_EXACT] = page["signals"].take();
+            page["signals"] = serde_json::json!(p.signals.iter().flatten().collect::<Vec<_>>());
+        }
+    }
     // The direct out `out` as the strip's published output of 1.5.
     for s in &mix.strips {
         let Some((
@@ -217,6 +231,13 @@ pub fn restore(v: &mut Value) {
     for s in array(v, "strips") {
         if let Some(exact) = s.as_object_mut().and_then(|o| o.remove(PATCH_EXACT)) {
             s["patch"] = exact;
+        }
+    }
+    for l in array(v, "layouts") {
+        for p in array(l, "pages") {
+            if let Some(exact) = p.as_object_mut().and_then(|o| o.remove(SIGNALS_EXACT)) {
+                p["signals"] = exact;
+            }
         }
     }
     for s in array(v, "sends") {
@@ -421,6 +442,26 @@ mod tests {
         assert_eq!(back, m);
         // An export imported (strict parse after restore) is the same.
         let mut v = for_saving(&m);
+        restore(&mut v);
+        assert_eq!(serde_json::from_value::<Mix>(v).unwrap(), m);
+    }
+
+    /// D5: a bank with empty places is written without them (older versions
+    /// read no `null` there) and exact beside; read back the same.
+    #[test]
+    fn empty_bank_places_go_beside() {
+        let mut m = show();
+        m.layouts = serde_json::from_value(json!([{"name": "L", "pages": [
+            {"name": "P", "signals": ["back", null, ":blank", "mixed"]},
+            {"name": "Q", "signals": ["back"]}
+        ]}]))
+        .unwrap();
+        assert_eq!(m.layouts[0].pages[0].signals[2], None, "':blank' is empty");
+        let mut v = for_saving(&m);
+        let page = &v["layouts"][0]["pages"][0];
+        assert_eq!(page["signals"], json!(["back", "mixed"]));
+        assert_eq!(page[SIGNALS_EXACT], json!(["back", null, null, "mixed"]));
+        assert!(v["layouts"][0]["pages"][1].get(SIGNALS_EXACT).is_none());
         restore(&mut v);
         assert_eq!(serde_json::from_value::<Mix>(v).unwrap(), m);
     }

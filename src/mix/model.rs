@@ -15,6 +15,8 @@ pub const MAX_GAIN_DB: f64 = 10.0;
 pub const MAX_FADER_DB: f64 = 15.0;
 /// Trim range, ± dB.
 pub const TRIM_RANGE_DB: f64 = 42.0;
+/// Largest mic preamp gain (D6), dB.
+pub const PREAMP_MAX_DB: f64 = 70.0;
 /// Default parameter ramp (§2).
 pub const DEFAULT_RAMP_MS: f64 = 10.0;
 /// Longest parameter ramp accepted.
@@ -195,6 +197,30 @@ pub struct Strip {
     /// moves them all and keeps their offsets.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlinked: bool,
+    /// The mic preamp of its source (D6, 1.7.0): stored only, written when
+    /// not the default.
+    #[serde(default, skip_serializing_if = "Preamp::is_default")]
+    pub preamp: Preamp,
+}
+
+/// A mic preamp's settings (D6, 1.7.0): stored and shown only. The mixer
+/// neither applies them nor sends them anywhere (later they are mapped to
+/// stageboxes, OSC / IS-12). The strip's own gain stays `trim_db`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preamp {
+    /// 0 to [`PREAMP_MAX_DB`] in 1 dB steps.
+    #[serde(default)]
+    pub gain_db: f64,
+    /// +48 V phantom power.
+    #[serde(default)]
+    pub phantom: bool,
+}
+
+impl Preamp {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// One position of a strip's surround panner (A6–A8), as the surround panner
@@ -294,6 +320,21 @@ fn yes() -> bool {
     true
 }
 
+/// What a bus is for (D1, 1.7.0): a label for the operator and a desk.
+/// Routing is the same for every type (any bus can feed any other, without a
+/// loop). Only what was there before stays: a `subgroup` takes its sends
+/// post-fader at 0 dB (C12), a mix-minus follows its `minus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BusType {
+    #[default]
+    Main,
+    Subgroup,
+    Aux,
+    Matrix,
+    Minus,
+}
+
 /// A summing bus: the sum of its sends → processing → fader and mute.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -327,6 +368,11 @@ pub struct Bus {
     /// post-pan) at 0 dB, whatever the send says; its fader is the group level.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subgroup: bool,
+    /// Its type (D1, 1.7.0), see [`Bus::bus_type`]. `None` only until the mix
+    /// is staged (a show of 1.6 or before, a new bus): then it follows
+    /// `subgroup` and `minus`.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<BusType>,
     /// The down-mix of everything arriving here from a wider format (D2);
     /// `None`: the mix's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -398,6 +444,7 @@ impl Strip {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
         }
     }
 }
@@ -437,9 +484,15 @@ impl Bus {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
+    }
+
+    /// Its type (D1): main until the mix is staged when none is set.
+    pub fn bus_type(&self) -> BusType {
+        self.kind.unwrap_or_default()
     }
 }
 
@@ -1146,6 +1199,13 @@ impl Mix {
                     ));
                 }
             }
+            let g = s.preamp.gain_db;
+            if !(0.0..=PREAMP_MAX_DB).contains(&g) || g.fract() != 0.0 {
+                return Err(format!(
+                    "strip {}: preamp gain_db must be a whole dB from 0 to {PREAMP_MAX_DB}",
+                    s.id
+                ));
+            }
             if !(-TRIM_RANGE_DB..=TRIM_RANGE_DB).contains(&s.trim_db) {
                 return Err(format!(
                     "strip {}: trim_db must be -{TRIM_RANGE_DB} to {TRIM_RANGE_DB}",
@@ -1725,6 +1785,22 @@ impl Mix {
         all
     }
 
+    /// Give every bus its type (D1): one without (an older show, a new bus)
+    /// gets it from `subgroup` and `minus`; `subgroup` (C12) follows the type.
+    pub fn settle_bus_types(&mut self) {
+        for b in &mut self.buses {
+            let t = b.kind.unwrap_or(if b.subgroup {
+                BusType::Subgroup
+            } else if b.minus.is_some() {
+                BusType::Minus
+            } else {
+                BusType::Main
+            });
+            b.kind = Some(t);
+            b.subgroup = t == BusType::Subgroup;
+        }
+    }
+
     /// Whether `id` is a subgroup bus (C12).
     pub fn is_subgroup(&self, id: &str) -> bool {
         self.bus(id).is_some_and(|b| b.subgroup)
@@ -1994,10 +2070,15 @@ impl Mix {
         self.remove_from_layouts(id);
     }
 
-    /// Take `id` (a signal or VCA) out of every layout page.
+    /// Take `id` (a signal or VCA) out of every layout page: its place stays,
+    /// empty, so the others do not move (D5).
     pub fn remove_from_layouts(&mut self, id: &str) {
         for p in self.layouts.iter_mut().flat_map(|l| l.pages.iter_mut()) {
-            p.signals.retain(|s| s != id);
+            for s in &mut p.signals {
+                if s.as_deref() == Some(id) {
+                    *s = None;
+                }
+            }
         }
     }
 }
@@ -2070,6 +2151,7 @@ pub(crate) mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
         }
     }
 
@@ -2089,6 +2171,7 @@ pub(crate) mod tests {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
@@ -2207,6 +2290,7 @@ pub(crate) mod tests {
         mix.buses.push(bus("main", Format::Stereo));
         mix.buses.push(Bus {
             subgroup: true,
+            kind: None,
             ..bus("sub", Format::Stereo)
         });
         let mut a = Strip {
@@ -2537,7 +2621,8 @@ pub(crate) mod tests {
         assert_eq!(mix.sends.len(), 1);
         assert_eq!(mix.vcas[0].members, ["gtr"]);
         assert!(mix.mute_groups[0].members.is_empty());
-        assert_eq!(mix.layouts[0].pages[0].signals, ["main"]);
+        // Its place in the bank stays, empty (D5).
+        assert_eq!(mix.layouts[0].pages[0].signals, [None, Some("main".into())]);
         assert_eq!(mix.control_room.monitors[0].source, None);
         assert_eq!(mix.control_room.sources.len(), 1, "main stays");
         assert_eq!(mix.control_room.talkback.destinations[0].return_feed, None);
@@ -2586,6 +2671,52 @@ pub(crate) mod tests {
         assert_eq!(mix.all_sends(), all);
         let json = serde_json::to_value(&mix.buses[1]).unwrap();
         assert!(json.get("subgroup").is_none(), "not written while off");
+    }
+
+    /// D1 (1.7.0): a 1.6 show's subgroup and mix-minus get their type; the
+    /// type is written and read back; `subgroup` follows it.
+    #[test]
+    fn bus_types_settle_from_older_shows() {
+        let old = serde_json::json!([
+            {"id": "a", "name": "A", "format": "stereo", "fader_db": 0.0, "mute": false},
+            {"id": "s", "name": "S", "format": "stereo", "fader_db": 0.0, "mute": false, "subgroup": true},
+            {"id": "m", "name": "M", "format": "stereo", "fader_db": 0.0, "mute": false, "minus": {"of": "a"}},
+            {"id": "x", "name": "X", "format": "mono", "fader_db": 0.0, "mute": false, "type": "matrix"}
+        ]);
+        let mut mix = Mix {
+            buses: serde_json::from_value(old).unwrap(),
+            ..Mix::default()
+        };
+        assert_eq!(mix.buses[0].bus_type(), BusType::Main, "none yet: main");
+        mix.settle_bus_types();
+        let types: Vec<BusType> = mix.buses.iter().map(|b| b.bus_type()).collect();
+        assert_eq!(
+            types,
+            [
+                BusType::Main,
+                BusType::Subgroup,
+                BusType::Minus,
+                BusType::Matrix
+            ]
+        );
+        // Written with its type; a subgroup also with the flag (1.6 reads that).
+        let json = serde_json::to_value(&mix.buses).unwrap();
+        assert_eq!(json[0]["type"], "main");
+        assert_eq!(
+            (&json[1]["type"], &json[1]["subgroup"]),
+            (&serde_json::json!("subgroup"), &serde_json::json!(true))
+        );
+        let back: Vec<Bus> = serde_json::from_value(json).unwrap();
+        assert_eq!(back, mix.buses);
+        // The type wins over the flag; aux, matrix and minus are labels.
+        mix.buses[1].kind = Some(BusType::Aux);
+        mix.buses[2].kind = Some(BusType::Main);
+        mix.settle_bus_types();
+        assert!(!mix.buses[1].subgroup);
+        assert!(mix.buses[2].minus.is_some(), "the mix-minus stays");
+        assert_eq!(mix.buses[2].bus_type(), BusType::Main);
+        let bad = serde_json::json!({"id": "b", "name": "B", "format": "mono", "fader_db": 0.0, "mute": false, "type": "sum"});
+        assert!(serde_json::from_value::<Bus>(bad).is_err());
     }
 
     /// A 1.4.x show's mix loads; written back it has no 1.5 fields (no `pan`,
