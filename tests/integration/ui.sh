@@ -10,7 +10,8 @@
 # web/tests/link.mjs, web/tests/console16.mjs, its strip (A1–A13):
 # web/tests/strip16.mjs, and its processing (C1–C8): web/tests/dsp16.mjs; the
 # processing of 1.7.0 (C1–C8: taps, paths, down-mix presets): web/tests/dsp17.mjs;
-# how fast a change from elsewhere shows (D3): web/tests/live17.mjs.
+# how fast a change from elsewhere shows (D3): web/tests/live17.mjs;
+# the inputs, panner and A/B input sets of 1.7.0 (B2–B5): web/tests/inputs17.mjs.
 # Needs `npm ci` in web/
 # and Chrome (CHROME, default /usr/bin/google-chrome). Screenshots: $IT_OUT/ui/.
 # shellcheck source=tests/integration/lib.sh
@@ -43,6 +44,7 @@ node "$ROOT/web/tests/strip16.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/strip1
 node "$ROOT/web/tests/midi.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/midi.mjs"
 node "$ROOT/web/tests/dsp15.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/dsp15.mjs"
 node "$ROOT/web/tests/inputs16.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/inputs16.mjs"
+node "$ROOT/web/tests/inputs17.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/inputs17.mjs"
 node "$ROOT/web/tests/graph.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/graph.mjs"
 node "$ROOT/web/tests/link.mjs" || fail "web/tests/link.mjs"
 node "$ROOT/web/tests/console16.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/console16.mjs"

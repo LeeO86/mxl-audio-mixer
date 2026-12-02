@@ -540,6 +540,8 @@ mod tests {
             members: Vec::new(),
             unlinked: false,
             preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         }
         };
         let mut m = Mix::default();

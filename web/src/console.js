@@ -18,19 +18,44 @@ export function channelLabels(format) {
 }
 
 /** Whether a patch is "linked": unpatched, or channels in order from the first one on the same input
- * (or signal at the same tap, or virtual output: D1). */
-export function isLinked(patch) {
+ * (or signal at the same tap, or virtual output: D1), or, for MXL inputs, in order across inputs (B1):
+ * what {@link linkedPatch} gives with the same `inputs`. */
+export function isLinked(patch, inputs = []) {
   if (patch.every((p) => !p)) return true;
   const first = patch[0];
   if (!first || "talkback" in first) return false;
-  const same = (p) => JSON.stringify({ ...p, channel: 0 }) === JSON.stringify({ ...first, channel: 0 });
-  return patch.every((p, i) => p && same(p) && p.channel === first.channel + i);
+  return canonical(patch) === canonical(linkedPatch(patch.length, first, inputs));
 }
 
-/** The whole patch from its first channel: the others follow in order on the same source. */
-export function linkedPatch(n, first) {
+/** JSON with the object keys sorted: the server's key order is not ours. */
+function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;
+  return JSON.stringify(v);
+}
+
+/**
+ * The whole patch from its first channel: the others follow in order on the same source. An MXL input's
+ * channels go on into the next inputs (B1, 1.7.0): with `inputs` (the status list, `{ input, channels }`)
+ * after the last channel of input 6 come 7·1, 7·2, then 8·1 … (inputs without channels are skipped);
+ * past the last input, or without `inputs`, the channel numbers go on on the same input.
+ */
+export function linkedPatch(n, first, inputs = []) {
   if (!first) return Array(n).fill(null);
-  return Array.from({ length: n }, (_, i) => ({ ...first, channel: first.channel + i }));
+  if (!("input" in first)) return Array.from({ length: n }, (_, i) => ({ ...first, channel: first.channel + i }));
+  const list = inputs.filter((i) => i.channels > 0).sort((a, b) => a.input - b.input);
+  const out = [];
+  let { input, channel } = first;
+  for (let i = 0; i < n; i++) {
+    out.push({ input, channel });
+    const here = list.find((x) => x.input === input);
+    const next = list.find((x) => x.input > input);
+    if (here && channel >= here.channels && next) {
+      input = next.input;
+      channel = 1;
+    } else channel += 1;
+  }
+  return out;
 }
 
 /** `count` names for new strips: the name as it is for one, numbered ("Guest 1", "Guest 2") for more. */

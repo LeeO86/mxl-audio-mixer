@@ -46,6 +46,8 @@ jobs:
         run: cd web && npm ci --no-audit --no-fund && npm run build
       - name: Web UI unit checks (no browser)
         run: node web/tests/link.mjs
+      - name: Web UI unit checks (no browser, 1.7.0 inputs)
+        run: node web/tests/patch17.mjs
 
   test:
     runs-on: ubuntu-24.04

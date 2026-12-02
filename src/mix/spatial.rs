@@ -213,6 +213,25 @@ pub fn surround_pan(
     m
 }
 
+/// The surround panner's matrix into the LFE only (B2): every main speaker
+/// silent, the LFE gets each input at `lfe_db` (at 0 dB while that is at
+/// [`LFE_OFF_DB`] or below; a stereo input's channels at half that gain each).
+/// Rows and columns as [`surround_pan`].
+pub fn lfe_only(layout: Format, inputs: usize, lfe_db: f64) -> Vec<f32> {
+    let rows = speakers(layout).len();
+    let db = if lfe_db <= LFE_OFF_DB { 0.0 } else { lfe_db };
+    let g = 10f64.powf(db / 20.0) / inputs as f64;
+    let mut m = vec![0f32; rows * inputs];
+    for (r, a) in speakers(layout).iter().enumerate() {
+        if a.is_none() {
+            for i in 0..inputs {
+                m[r * inputs + i] = g as f32;
+            }
+        }
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +373,20 @@ mod tests {
         let m = surround_pan(Format::Surround51, 2, 0.0, 0.0, 0.0, LFE_OFF_DB, 0.0);
         assert!(close(m[0].into(), 1.0) && close(m[3].into(), 1.0));
         assert!(close(m[1].into(), 0.0) && close(m[2].into(), 0.0));
+    }
+
+    #[test]
+    fn lfe_only_feeds_the_lfe_alone() {
+        for layout in [Format::Surround51, Format::Surround714] {
+            let m = lfe_only(layout, 1, LFE_OFF_DB);
+            for (r, g) in m.iter().enumerate() {
+                assert_eq!(*g, if r == 3 { 1.0 } else { 0.0 }, "{layout:?} {m:?}");
+            }
+        }
+        let m = lfe_only(Format::Surround51, 2, -6.0);
+        assert!(close(m[6].into(), 0.5 * 10f64.powf(-0.3)));
+        assert!(close(m[7].into(), m[6].into()));
+        assert!(m[..6].iter().chain(&m[8..]).all(|g| *g == 0.0));
     }
 
     #[test]

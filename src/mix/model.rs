@@ -205,6 +205,29 @@ pub struct Strip {
     /// not the default.
     #[serde(default, skip_serializing_if = "Preamp::is_default")]
     pub preamp: Preamp,
+    /// The B input set (B5, 1.7.0): per strip channel its source, as `patch`
+    /// (the A set). Empty: none. Left out of the JSON while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patch_b: Vec<Option<Patch>>,
+    /// The input set the strip reads (B5): `a` (`patch`, the default) or `b`
+    /// (`patch_b`). Both are in the plan; a switch crossfades.
+    #[serde(default, skip_serializing_if = "InputSet::is_a")]
+    pub input_set: InputSet,
+}
+
+/// A strip's input set (B5, 1.7.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputSet {
+    #[default]
+    A,
+    B,
+}
+
+impl InputSet {
+    pub fn is_a(&self) -> bool {
+        *self == InputSet::A
+    }
 }
 
 /// A mic preamp's settings (D6, 1.7.0): stored and shown only. The mixer
@@ -243,6 +266,10 @@ pub struct SurroundPos {
     pub divergence_pct: f64,
     #[serde(default = "lfe_off")]
     pub lfe_db: f64,
+    /// Into the LFE only (B2, 1.7.0): no main speaker, the LFE at `lfe_db`
+    /// (at 0 dB while that is off).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lfe_only: bool,
 }
 
 impl SurroundPos {
@@ -425,6 +452,9 @@ impl Strip {
         if self.surround.len() != surround_entries(self.format) {
             self.surround.clear();
         }
+        if !self.patch_b.is_empty() {
+            self.patch_b.resize(n, None);
+        }
     }
 
     /// A strip with the defaults of §5: unpatched, 0 dB, unmuted, centred.
@@ -454,7 +484,23 @@ impl Strip {
             members: Vec::new(),
             unlinked: false,
             preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: InputSet::A,
         }
+    }
+
+    /// The patch of the input set the strip reads (B5).
+    pub fn active_patch(&self) -> &[Option<Patch>] {
+        match self.input_set {
+            InputSet::B => &self.patch_b,
+            InputSet::A => &self.patch,
+        }
+    }
+
+    /// Every channel source of both input sets (B5): both are in the plan, so
+    /// both count for the signal order and loops.
+    pub fn patches(&self) -> impl Iterator<Item = &Option<Patch>> {
+        self.patch.iter().chain(&self.patch_b)
     }
 }
 
@@ -1018,6 +1064,9 @@ impl Mix {
             return None;
         }
         let pan = |p: &SurroundPos, inputs| {
+            if p.lfe_only {
+                return super::spatial::lfe_only(bus.format, inputs, p.lfe_db);
+            }
             super::spatial::surround_pan(
                 bus.format,
                 inputs,
@@ -1166,7 +1215,19 @@ impl Mix {
                     serde_json::to_string(&s.format).unwrap_or_default()
                 ));
             }
-            for p in s.patch.iter().flatten() {
+            if !s.patch_b.is_empty() && s.patch_b.len() != n {
+                return Err(format!(
+                    "strip {}: patch_b needs {n} entries (or none)",
+                    s.id
+                ));
+            }
+            if s.input_set == InputSet::B && s.patch_b.is_empty() {
+                return Err(format!(
+                    "strip {}: input_set b needs a B input set (patch_b)",
+                    s.id
+                ));
+            }
+            for p in s.patches().flatten() {
                 let p = match p {
                     Patch::Input(p) => p,
                     Patch::Signal(p) => {
@@ -1916,7 +1977,7 @@ impl Mix {
         }
         // A strip reading a signal (D1) comes after it.
         for st in &self.strips {
-            for p in st.patch.iter().flatten() {
+            for p in st.patches().flatten() {
                 if let Some(id) = self.patch_signal(p).and_then(|(x, _)| self.signal_id(&x)) {
                     feeds.entry(st.id.as_str()).or_default().push(id);
                 }
@@ -2007,7 +2068,7 @@ impl Mix {
             feeds.entry(bus).or_default().push(s.from.as_str());
         }
         for st in &self.strips {
-            for p in st.patch.iter().flatten() {
+            for p in st.patches().flatten() {
                 if let Some(id) = self.patch_signal(p).and_then(|(x, _)| self.signal_id(&x)) {
                     feeds.entry(st.id.as_str()).or_default().push(id);
                 }
@@ -2026,7 +2087,7 @@ impl Mix {
             }
             if mix
                 .strip(id)
-                .is_some_and(|s| s.patch.iter().flatten().any(reads))
+                .is_some_and(|s| s.patches().flatten().any(reads))
             {
                 return Some(vec![id.to_string()]);
             }
@@ -2080,7 +2141,7 @@ impl Mix {
         self.outputs.retain(|o| o.signal != id);
         // Strip channels that read it are unpatched (D1).
         for s in &mut self.strips {
-            for p in &mut s.patch {
+            for p in s.patch.iter_mut().chain(&mut s.patch_b) {
                 if matches!(p, Some(Patch::Signal(x)) if x.signal == id) {
                     *p = None;
                 }
@@ -2229,6 +2290,8 @@ pub(crate) mod tests {
             members: Vec::new(),
             unlinked: false,
             preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         }
     }
 

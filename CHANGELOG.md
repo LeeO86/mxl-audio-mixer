@@ -2,6 +2,11 @@
 
 ## Unreleased — 1.7.0
 
+- B1: a linked input patch goes on into the next inputs (6·1, 6·2, 7·1, 7·2, 8·1 …), not only within one input.
+- B2: the surround panner has "LFE only" (`lfe_only` per position): the main speakers get nothing, the LFE its level (0 dB while off).
+- B3: the surround panner's dot is placed anywhere inside the circle; its distance from the centre is the spread (the Spread control is gone).
+- B4: on 5.1.4 / 7.1.4 the panner has no inner ring; the height is a vertical slider beside the pad.
+- B5: input sets A/B per strip (`patch_b`, `input_set`): set up in the input dialog or the graph view, switched by the strip's A/B button, the graph view or the logic's new `set-input` action; a click-free crossfade without a plan swap, the processing stays; old shows load unchanged.
 - C1: the automixer block assigns its strip to an auto-mix (or none) and shows the gain the automixer and ducking take off there.
 - C2: blocks are dragged in the signal flow also past the fader (a fader node is made when the fader follows the chain); the dashed fader and automixer are dragged into place there too.
 - C3: a direct out's layout is the strip's or narrower (a new or changed wider one is refused; an older show's stays and is flagged), down-mixed with the default preset or its own `downmix_set`; a strip narrowed below its direct outs' layout makes them follow it.

@@ -2663,3 +2663,24 @@ the parametric down-mix.
 | D320 | `meter_tap` is a plain tap on the strip or bus (`None`: the 1.6 point, after the fader and before the mute); it must have the signal's width, so the meter slot keeps its channel count; a dangling one is cleared in `stage` (no refusal of the node delete). A change rebuilds the plan (hashed in the structure). | The meter is a step like every other: any tap's buffer is there already. |
 | D321 | Down-mix presets only (C8): `to_presets` runs in `Control::stage` and turns the parametric levels of a mix without a preset, a bus's or monitor's own levels and 1.6 presets with other rules or normalisation into stored matrices for every pair where a preset applies (from the f64 width matrix; a cell of exactly 10^(−3/20) is stored one step below −3 dB, which reads back as 1/√2). The parametric levels stay in the file (1.5.1 reads them after a rollback) but are no longer accepted from the API; `rules` and `normalise` stay parseable. The default is always set; deleting it picks the first left. | "Old shows load and sound the same" (checked for every pair of formats in a test) with one way to down-mix; the rollback target keeps its levels. |
 | D322 | Moves in the flow view are one PATCH of the signal's `chain` (computed in the browser), not a move plus a node patch: a unit into or out of a path, a direct out to the input or past the fader (with a new fader node) is one plan change. | One fade, never an intermediate state that sounds wrong. |
+
+## 1.7.0: inputs, panner, A/B input sets (B1–B5)
+
+#### What exists
+
+- `src/mix/model.rs`: `Strip::patch_b` and `Strip::input_set` (`InputSet::A | B`,
+  serde defaults, left out while unused), `Strip::active_patch()`, `Strip::patches()`
+  (both sets, for the order, loops, validation and deletes); `SurroundPos::lfe_only`.
+- `src/mix/compile.rs`: both sets read into a span each, aligned together, then
+  `strip/<id>/ab/a` (a gain per channel) and `strip/<id>/ab/b` (a send with an
+  identity) into the strip's input before the trim; `src/mix/spatial.rs`: `lfe_only`.
+- Logic: `set-input` (`BlockKind::SetInput`, `Act::Input`, staged like a mute).
+- UI: `StripPatch.vue` (both sets, A/B button, `set` prop for the graph view),
+  `SurroundPad.vue` (free position = spread, height slider), `console.js`
+  `linkedPatch`/`isLinked` across inputs; tests `web/tests/patch17.mjs` (no browser),
+  `web/tests/inputs17.mjs` (ui.sh).
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D323 | A/B input sets are two patches of one strip, both always in the plan; the switch is two ramped gain values (the change's ramp, default 10 ms; logic 10 ms), no plan swap. The trim's signature no longer holds the sources; each set's gain node does, so a repatch of the heard set fades in, of the other one is silent, and adding/removing B keeps the heard path's nodes. B selected without a B set is refused; the logic action on such a strip stays on A. Not in snapshots (as the patch). | Real time and click-free (no rebuild, no allocation); B can be prepared while A is on air. |
+| D324 | The pad's distance from the centre is `spread_pct` (on the circle 0 %, centre 100 %); no new field. The height moved from the dot's distance to a slider. "LFE only" is a flag on the position (LFE at `lfe_db`, 0 dB while off); not on a send's own `pan`. A linked patch continues into the next input with channels (status order); without one, on the same input as before. | Same audio model as 1.6 (old shows unchanged); the operator asked for a free point instead of a spread control. |

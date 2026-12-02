@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use crate::control::{fade_wait, Staged};
 use crate::mix::chain::Proc;
 use crate::mix::model::{
-    Afv, Bus, BusType, Db, Kind, Member, MixSettings, Output, Patch, Send, Strip, SurroundPos, Tap,
-    DEFAULT_RAMP_MS, MAX_RAMP_MS,
+    Afv, Bus, BusType, Db, InputSet, Kind, Member, MixSettings, Output, Patch, Send, Strip,
+    SurroundPos, Tap, DEFAULT_RAMP_MS, MAX_RAMP_MS,
 };
 use crate::mix::{Format, Mix};
 use crate::ops::{error, App};
@@ -401,7 +401,10 @@ fn settings_json(s: &MixSettings) -> Value {
 fn strip_json(app: &App, s: &Strip) -> Value {
     let control = app.control();
     let mut v = json!(s);
-    v["patch_state"] = json!(control.patch_state(s));
+    v["patch_state"] = json!(control.patch_state(&s.patch));
+    if !s.patch_b.is_empty() {
+        v["patch_b_state"] = json!(control.patch_state(&s.patch_b));
+    }
     v["published"] = json!(control.mix.output(&s.id).is_some());
     v["chain_warnings"] = chain_warnings(&control.mix, &s.id);
     v
@@ -463,6 +466,9 @@ pub(crate) struct StripBody {
     surround: Option<Vec<Option<SurroundPos>>>,
     members: Option<Vec<Member>>,
     unlinked: Option<bool>,
+    /// The B input set (B5); `[]` removes it (and selects A).
+    patch_b: Option<Vec<Option<Patch>>>,
+    input_set: Option<InputSet>,
     pub(crate) ramp_ms: Option<f64>,
 }
 
@@ -503,6 +509,9 @@ impl StripBody {
             s.format = format;
             s.patch.resize(n, None);
             s.polarity.resize(n, false);
+            if !s.patch_b.is_empty() {
+                s.patch_b.resize(n, None);
+            }
         }
         if let Some(v) = self.name {
             s.name = v;
@@ -555,6 +564,15 @@ impl StripBody {
         if let Some(v) = self.unlinked {
             s.unlinked = v;
         }
+        if let Some(v) = self.patch_b {
+            if v.is_empty() && self.input_set.is_none() {
+                s.input_set = InputSet::A;
+            }
+            s.patch_b = v;
+        }
+        if let Some(v) = self.input_set {
+            s.input_set = v;
+        }
     }
 }
 
@@ -591,6 +609,8 @@ async fn create_strip(State(app): State<App>, bytes: axum::body::Bytes) -> Respo
             members: Vec::new(),
             unlinked: false,
             preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         };
         b.apply(&mut s);
         let errors = apply(&app, 0, |m| {
