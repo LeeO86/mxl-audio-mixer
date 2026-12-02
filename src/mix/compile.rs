@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 
 use super::chain::{Category, Proc, ProcKind};
 use super::format::{pan_gains, stereo_matrix, width_matrix, Format, Laws};
-use super::model::{Db, Kind, Mix, MonitorFeed, OutputSource, Patch, Tap};
+use super::model::{Db, InputSet, Kind, Mix, MonitorFeed, OutputSource, Patch, Tap};
 use super::room::{channel_gains, check_matrix, Monitor, SoloKind, Source};
 use super::talkback::{destination_gains, dims_control_room, MicInfo, Talking};
 use crate::engine::plan::{NodeId, Plan, PlanBuilder, Processor, Span, Step, MAX_NODE_VALUES};
@@ -478,6 +478,7 @@ impl Build<'_> {
             to: None,
             open: true,
             chain: hash(shape),
+            downmix_set: None,
         });
         let Some(input) = return_input else {
             return src;
@@ -528,6 +529,69 @@ impl Build<'_> {
         out
     }
 
+    /// A processing node `p` of `signal` (`n` channels) on `src`: the M/S /
+    /// width node as a gain matrix (D3), every other as a processor. Returns
+    /// its output and the latency it adds.
+    fn process(
+        &mut self,
+        signal: &str,
+        p: &Proc,
+        n: usize,
+        src: Span,
+        taps: &HashMap<String, Taps>,
+    ) -> (Span, usize) {
+        if let ProcKind::Width {
+            width_pct,
+            input: mode_in,
+            output: mode_out,
+        } = &p.kind
+        {
+            let values = if p.bypass {
+                vec![1.0, 0.0, 0.0, 1.0]
+            } else {
+                super::spatial::width_matrix(*width_pct, *mode_in, *mode_out)
+                    .iter()
+                    .map(|v| *v as f32)
+                    .collect()
+            };
+            let node = self.node(
+                format!("proc/{signal}/{}", p.id),
+                p.kind.signature(),
+                values,
+            );
+            let dst = self.b.buffers(n);
+            self.b.step(Step::Matrix { node, src, dst });
+            return (dst, 0);
+        }
+        let key = p
+            .kind
+            .key()
+            .and_then(|k| taps.get(&k.signal).map(|t| t.get(&k.tap).0))
+            .unwrap_or_default();
+        let meter = self.b.node_meter();
+        self.node_meters.push((
+            signal.to_string(),
+            p.id.clone(),
+            meter,
+            p.kind.metered_bands(),
+        ));
+        let proc = self.processor(
+            format!("proc/{signal}/{}", p.id),
+            &p.kind,
+            p.values(),
+            n,
+            meter,
+        );
+        let dst = self.b.buffers(n);
+        self.b.step(Step::Process {
+            proc,
+            src,
+            dst,
+            key,
+        });
+        (dst, p.kind.latency())
+    }
+
     /// Emit a signal's chain on `input`; returns the taps it defines (C3,
     /// 1.6.0: the chain is the whole flow between the trim, or the sum, and the
     /// panner). With `stage` the fader stage runs where the chain's `fader`
@@ -544,6 +608,7 @@ impl Build<'_> {
         &mut self,
         signal: &str,
         chain: &[Proc],
+        raw: Span,
         input: Span,
         format: Format,
         strip: bool,
@@ -574,6 +639,12 @@ impl Build<'_> {
             }
         };
         for p in chain {
+            // A node on a direct out's path runs there (C4); its place keeps
+            // the positions of the flow's taps.
+            if p.branch.is_some() {
+                after.push((p.id.clone(), cur, latency));
+                continue;
+            }
             if p.kind == (ProcKind::Fader {}) {
                 fader(self, &mut cur, &mut vad, latency);
                 after.push((p.id.clone(), cur, latency));
@@ -586,32 +657,6 @@ impl Build<'_> {
                 continue;
             }
             match &p.kind {
-                ProcKind::Width {
-                    width_pct,
-                    input: mode_in,
-                    output: mode_out,
-                } => {
-                    let values = if p.bypass {
-                        vec![1.0, 0.0, 0.0, 1.0]
-                    } else {
-                        super::spatial::width_matrix(*width_pct, *mode_in, *mode_out)
-                            .iter()
-                            .map(|v| *v as f32)
-                            .collect()
-                    };
-                    let node = self.node(
-                        format!("proc/{signal}/{}", p.id),
-                        p.kind.signature(),
-                        values,
-                    );
-                    let dst = self.b.buffers(n);
-                    self.b.step(Step::Matrix {
-                        node,
-                        src: cur,
-                        dst,
-                    });
-                    cur = dst;
-                }
                 ProcKind::Auto {} => {
                     if let (Some((key, format, sig)), false) = (&auto, p.bypass) {
                         vad = Some(cur);
@@ -621,49 +666,40 @@ impl Build<'_> {
                 ProcKind::DirectOut {
                     format: to,
                     commit_samples,
+                    downmix_set,
+                    pre_trim,
                 } => {
+                    // Its own path (C4, 1.7.0): the nodes on it, from its tap
+                    // (before the trim with `pre_trim`, C5).
+                    let (mut src, mut lat) = if *pre_trim { (raw, 0) } else { (cur, latency) };
+                    for b in chain
+                        .iter()
+                        .filter(|b| b.branch.as_deref() == Some(p.id.as_str()))
+                    {
+                        if b.kind.supports(format, strip).is_ok() {
+                            let (out, l) = self.process(signal, b, n, src, taps);
+                            src = out;
+                            lat += l;
+                        }
+                    }
                     self.endpoints.push(Endpoint {
                         key: super::chain::output_key(signal, &p.id, &p.kind),
-                        src: cur,
-                        latency,
+                        src,
+                        latency: lat,
                         from: format,
                         to: *to,
                         open: !p.bypass,
-                        chain: hash((commit_samples, &p.id)),
+                        chain: hash((commit_samples, &p.id, pre_trim)),
+                        downmix_set: downmix_set.clone(),
                     });
                 }
                 ProcKind::Insert { .. } => {
                     cur = self.insert(signal, p, format, cur, latency);
                 }
                 _ => {
-                    let key = p
-                        .kind
-                        .key()
-                        .and_then(|k| taps.get(&k.signal).map(|t| t.get(&k.tap).0))
-                        .unwrap_or_default();
-                    let meter = self.b.node_meter();
-                    self.node_meters.push((
-                        signal.to_string(),
-                        p.id.clone(),
-                        meter,
-                        p.kind.metered_bands(),
-                    ));
-                    let proc = self.processor(
-                        format!("proc/{signal}/{}", p.id),
-                        &p.kind,
-                        p.values(),
-                        n,
-                        meter,
-                    );
-                    let dst = self.b.buffers(n);
-                    self.b.step(Step::Process {
-                        proc,
-                        src: cur,
-                        dst,
-                        key,
-                    });
-                    latency += p.kind.latency();
-                    cur = dst;
+                    let (out, l) = self.process(signal, p, n, cur, taps);
+                    latency += l;
+                    cur = out;
                 }
             }
             after.push((p.id.clone(), cur, latency));
@@ -728,6 +764,9 @@ struct Endpoint {
     /// `false`: a bypassed direct out writes silence.
     open: bool,
     chain: u64,
+    /// A direct out's down-mix preset into a narrower `to` (C3); `None`: the
+    /// mix's default.
+    downmix_set: Option<String>,
 }
 
 /// A control-room source (a signal at its default tap, or an input as
@@ -854,82 +893,105 @@ impl Compiler {
                     let Some(s) = mix.strip(id) else { continue };
                     let n = s.format.channels();
                     let input = c.b.buffers(n);
-                    let mut resolved = Vec::with_capacity(n);
+                    // The input sets (B5): A (`patch`) and, if the strip has one,
+                    // B (`patch_b`), each read every block into a span of its own
+                    // and summed into `input` by a gain node per set (the active
+                    // set's at 1, the other's at 0). A switch only moves those
+                    // values, so it ramps (a crossfade) and the plan stays. A
+                    // set's node changes with its sources, so a repatch of the
+                    // set that is heard fades in, of the other one is silent.
+                    let mut sets: Vec<(&[Option<Patch>], Span, &str)> =
+                        vec![(&s.patch, c.b.buffers(n), "in")];
+                    if !s.patch_b.is_empty() {
+                        sets.push((&s.patch_b, c.b.buffers(n), "inb"));
+                    }
+                    // Per set its resolved sources (the signature of its node).
+                    let mut set_sources = Vec::with_capacity(sets.len());
                     // Channels read from a signal of the mix (D1): which, and the
                     // highest latency among them (the strip's taps start there).
-                    let mut from_signals = Vec::with_capacity(n);
                     let mut input_latency = 0;
-                    // Per channel the latency it arrives with (`None`: silent).
-                    let mut arrives: Vec<Option<usize>> = Vec::with_capacity(n);
-                    for (ch, point) in s.patch.iter().enumerate() {
-                        let at = match point {
-                            Some(Patch::Input(p)) => {
-                                Some(((p.input - 1) as u32, (p.channel - 1) as u32))
-                            }
-                            Some(Patch::Talkback(t)) => mics
-                                .iter()
-                                .find(|m| m.info.id == t.talkback)
-                                .map(|m| (m.input, m.channel)),
-                            Some(Patch::Output(o)) => match mix.virtual_source(&o.output) {
-                                Some(OutputSource::Input { input, .. }) => {
-                                    Some(((input - 1) as u32, (o.channel - 1) as u32))
+                    // Per channel of every set the latency it arrives with
+                    // (`None`: silent) and its buffer.
+                    let mut arrives: Vec<(Option<usize>, Span)> = Vec::with_capacity(2 * n);
+                    for (patch, span, key) in &sets {
+                        let mut resolved = Vec::with_capacity(n);
+                        let mut from_signals = Vec::with_capacity(n);
+                        for (ch, point) in patch.iter().enumerate() {
+                            let at = match point {
+                                Some(Patch::Input(p)) => {
+                                    Some(((p.input - 1) as u32, (p.channel - 1) as u32))
                                 }
+                                Some(Patch::Talkback(t)) => mics
+                                    .iter()
+                                    .find(|m| m.info.id == t.talkback)
+                                    .map(|m| (m.input, m.channel)),
+                                Some(Patch::Output(o)) => match mix.virtual_source(&o.output) {
+                                    Some(OutputSource::Input { input, .. }) => {
+                                        Some(((input - 1) as u32, (o.channel - 1) as u32))
+                                    }
+                                    _ => None,
+                                },
+                                Some(Patch::Signal(_)) | None => None,
+                            };
+                            resolved.push(at);
+                            // The signal's channel at its tap, compiled before this
+                            // strip (signal order).
+                            let channel = match point {
+                                Some(Patch::Signal(p)) => Some(p.channel),
+                                Some(Patch::Output(o)) => Some(o.channel),
                                 _ => None,
-                            },
-                            Some(Patch::Signal(_)) | None => None,
-                        };
-                        resolved.push(at);
-                        // The signal's channel at its tap, compiled before this
-                        // strip (signal order).
-                        let channel = match point {
-                            Some(Patch::Signal(p)) => Some(p.channel),
-                            Some(Patch::Output(o)) => Some(o.channel),
-                            _ => None,
-                        };
-                        let signal = point
-                            .as_ref()
-                            .and_then(|p| mix.patch_signal(p))
-                            .zip(channel)
-                            .and_then(|((signal, tap), k)| {
-                                let t = taps.get(&signal)?;
-                                let (span, lat) = t.get(&tap);
-                                (k >= 1 && k as u32 <= span.len).then(|| {
-                                    (c.single(span, k - 1), lat, (signal, tap, k, t.chain))
-                                })
-                            });
-                        from_signals.push(signal.as_ref().map(|x| x.2.clone()));
-                        match (at, signal) {
-                            (Some((input_index, channel)), _) => {
-                                arrives.push(Some(0));
-                                let dst = c.b.buffer(input, ch);
-                                c.b.step(Step::Patch {
-                                    input: input_index,
-                                    channel,
-                                    dst,
+                            };
+                            let signal = point
+                                .as_ref()
+                                .and_then(|p| mix.patch_signal(p))
+                                .zip(channel)
+                                .and_then(|((signal, tap), k)| {
+                                    let t = taps.get(&signal)?;
+                                    let (span, lat) = t.get(&tap);
+                                    (k >= 1 && k as u32 <= span.len).then(|| {
+                                        (c.single(span, k - 1), lat, (signal, tap, k, t.chain))
+                                    })
                                 });
+                            let from = signal.as_ref().map(|x| x.2.clone());
+                            let here = c.single(*span, ch);
+                            match (at, signal) {
+                                (Some((input_index, channel)), _) => {
+                                    arrives.push((Some(0), here));
+                                    let dst = c.b.buffer(*span, ch);
+                                    c.b.step(Step::Patch {
+                                        input: input_index,
+                                        channel,
+                                        dst,
+                                    });
+                                }
+                                (None, Some((src, lat, _))) => {
+                                    arrives.push((Some(lat), here));
+                                    input_latency = input_latency.max(lat);
+                                    let node = c.node(
+                                        format!("strip/{}/{key}/{ch}", s.id),
+                                        &from,
+                                        vec![1.0],
+                                    );
+                                    c.b.step(Step::Gain {
+                                        node,
+                                        src,
+                                        dst: here,
+                                    });
+                                }
+                                (None, None) => {
+                                    arrives.push((None, here));
+                                    c.b.step(Step::Clear { dst: here });
+                                }
                             }
-                            (None, Some((src, lat, _))) => {
-                                arrives.push(Some(lat));
-                                input_latency = input_latency.max(lat);
-                                let node = c.node(
-                                    format!("strip/{}/in/{ch}", s.id),
-                                    &from_signals[ch],
-                                    vec![1.0],
-                                );
-                                let dst = c.single(input, ch);
-                                c.b.step(Step::Gain { node, src, dst });
-                            }
-                            (None, None) => {
-                                arrives.push(None);
-                                let dst = c.single(input, ch);
-                                c.b.step(Step::Clear { dst });
-                            }
+                            from_signals.push(from);
                         }
+                        set_sources.push((resolved, from_signals));
                     }
                     // Channels that arrive earlier than the latest wait for it, so
                     // the strip's channels stay aligned (an input channel beside
-                    // one read after a look-ahead, D1).
-                    for (ch, lat) in arrives.iter().enumerate() {
+                    // one read after a look-ahead, D1); both sets alike, so a
+                    // switch keeps the timing.
+                    for (k, (lat, here)) in arrives.iter().enumerate() {
                         let Some(lat) = lat.filter(|&l| l < input_latency) else {
                             continue;
                         };
@@ -940,13 +1002,13 @@ impl Compiler {
                             frame_rate: None,
                         };
                         let proc = c.processor(
-                            format!("strip/{}/align/{ch}", s.id),
+                            format!("strip/{}/align/{k}", s.id),
                             &kind,
                             vec![1.0],
                             1,
                             usize::MAX,
                         );
-                        let here = c.single(input, ch);
+                        let here = *here;
                         let tmp = c.b.buffers(1);
                         c.b.step(Step::Process {
                             proc,
@@ -954,11 +1016,42 @@ impl Compiler {
                             dst: tmp,
                             key: Span::default(),
                         });
-                        let node = c.node(format!("strip/{}/align/{ch}", s.id), comp, vec![1.0]);
+                        let node = c.node(format!("strip/{}/align/{k}", s.id), comp, vec![1.0]);
                         c.b.step(Step::Gain {
                             node,
                             src: tmp,
                             dst: here,
+                        });
+                    }
+                    // The sets into `input`: A by a gain per channel, B added by a
+                    // send (skipped on the DSP thread while at 0).
+                    let b_on = s.input_set == InputSet::B && sets.len() > 1;
+                    let a_gain = if b_on { 0.0 } else { 1.0 };
+                    let node = c.node(
+                        format!("strip/{}/ab/a", s.id),
+                        (format_name(s.format), &set_sources[0]),
+                        vec![a_gain; n],
+                    );
+                    c.b.step(Step::Gain {
+                        node,
+                        src: sets[0].1,
+                        dst: input,
+                    });
+                    if let Some((_, b, _)) = sets.get(1) {
+                        let node = c.node(
+                            format!("strip/{}/ab/b", s.id),
+                            (format_name(s.format), &set_sources[1]),
+                            vec![if b_on { 1.0 } else { 0.0 }],
+                        );
+                        let identity: Vec<f32> = (0..n * n)
+                            .map(|k| if k % (n + 1) == 0 { 1.0 } else { 0.0 })
+                            .collect();
+                        let coefficients = c.b.coefficients(&identity);
+                        c.b.step(Step::Send {
+                            node,
+                            src: *b,
+                            dst: input,
+                            coefficients,
                         });
                     }
                     // Per channel: the trim with its member's offset (A13).
@@ -977,7 +1070,7 @@ impl Compiler {
                         .collect();
                     let node = c.node(
                         format!("strip/{}/trim", s.id),
-                        (format_name(s.format), &resolved, &from_signals),
+                        format_name(s.format),
                         values,
                     );
                     let chain_in = c.b.buffers(n);
@@ -1033,6 +1126,7 @@ impl Compiler {
                     let out = c.chain(
                         &s.id,
                         &s.chain,
+                        input,
                         chain_in,
                         s.format,
                         true,
@@ -1314,6 +1408,7 @@ impl Compiler {
                         &bus.id,
                         &bus.chain,
                         sum,
+                        sum,
                         bus.format,
                         false,
                         &taps,
@@ -1398,7 +1493,10 @@ impl Compiler {
             let (_, format) = mix.signal(id).expect("signal exists");
             let n = format.channels();
             let slot = c.b.meter(n);
-            c.b.step(Step::Meter { src: t.meter, slot });
+            // Its own meter point (C7, 1.7.0), in the signal's width.
+            let src = mix.meter_tap(id).map_or(t.meter, |tap| t.get(tap).0);
+            (id, "meter", mix.meter_tap(id)).hash(&mut c.structure);
+            c.b.step(Step::Meter { src, slot });
             meters.push((id.clone(), slot, n));
             if let Some(&slot) = loudness.get(id) {
                 c.b.step(Step::Loudness {
@@ -1579,7 +1677,9 @@ impl Compiler {
                 src: cur,
                 dst: level,
             });
-            let out = c.chain(&key, &m.chain, level, m.format, false, &taps, None, None);
+            let out = c.chain(
+                &key, &m.chain, level, level, m.format, false, &taps, None, None,
+            );
             cur = out.post.0;
             let monitor_latency = source_latency + out.post.1;
             if let (Some(b), Some(lfe)) = (m.bass_management.filter(|b| b.enabled), m.lfe()) {
@@ -1679,6 +1779,7 @@ impl Compiler {
                 to: o.format,
                 open: true,
                 chain: hash((t.chain, &tap)),
+                downmix_set: None,
             });
         }
         endpoints.append(&mut c.endpoints);
@@ -1690,7 +1791,12 @@ impl Compiler {
             let to = e.to.unwrap_or(e.from);
             let out = c.b.buffers(to.channels());
             c.b.step(Step::Clear { dst: out });
-            let w = width_matrix(e.from, to, &laws);
+            let w = width_matrix(
+                e.from,
+                to,
+                &mix.settings
+                    .laws_with(&laws, e.downmix_set.as_deref(), None),
+            );
             let coefficients = c.b.coefficients(&w);
             let node = c.node(
                 format!("output/{}", e.key),
@@ -1913,6 +2019,7 @@ mod tests {
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -1922,6 +2029,9 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         }
     }
 
@@ -1934,6 +2044,7 @@ mod tests {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,
@@ -1941,6 +2052,7 @@ mod tests {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
@@ -2907,11 +3019,13 @@ mod tests {
             crate::mix::chain::Proc {
                 id: "auto".into(),
                 bypass: false,
+                branch: None,
                 kind: ProcKind::Auto {},
             },
             crate::mix::chain::Proc {
                 id: "eq".into(),
                 bypass: false,
+                branch: None,
                 kind: ProcKind::Eq {
                     bands: vec![crate::mix::chain::EqBand {
                         kind: crate::mix::chain::BandType::LowShelf,
@@ -2919,6 +3033,7 @@ mod tests {
                         q: 0.7,
                         gain_db: 6.0,
                         slope_db_per_oct: None,
+                        enabled: true,
                     }],
                 },
             },
@@ -2936,6 +3051,7 @@ mod tests {
         twice.strips[0].chain.push(crate::mix::chain::Proc {
             id: "auto-2".into(),
             bypass: false,
+            branch: None,
             kind: ProcKind::Auto {},
         });
         assert!(twice.validate(2, 48).is_err(), "one auto node per chain");
@@ -2986,6 +3102,95 @@ mod tests {
         assert_ne!(a.structure, d.structure);
     }
 
+    /// B5: a strip with a B input set reads both every block; switching A/B
+    /// only moves values (the plan stays, the gains ramp), adding the B set or
+    /// repatching the set that is not heard keeps the heard path's nodes.
+    #[test]
+    fn input_sets_a_and_b() {
+        use crate::mix::model::{InputSet, PatchPoint};
+        let mut compiler = Compiler::default();
+        let at = |input, channel| Some(Patch::Input(PatchPoint { input, channel }));
+        let base = mix();
+        let a = compile(&mut compiler, &base, 48);
+        // vox (mono, input 1·1) gets a B set: input 2·2.
+        let mut with_b = base.clone();
+        with_b.strips[0].patch_b = vec![at(2, 2)];
+        assert_eq!(with_b.validate(2, 48), Ok(()));
+        let b = compile(&mut compiler, &with_b, 48);
+        assert_ne!(a.structure, b.structure);
+        // The heard path is carried: the trim and A's node keep their wiring.
+        for key in ["strip/vox/trim", "strip/vox/ab/a"] {
+            let id = compiler.ids[key];
+            assert_eq!(a.nodes[&id].signature, b.nodes[&id].signature, "{key}");
+        }
+        let inputs = Inputs(vec![
+            vec![vec![0.5; 48]],
+            vec![vec![0.1; 48], vec![0.2; 48]],
+        ]);
+        let level = |c: &mut Compiled| run(c, &inputs, 1).0[&3][0][0];
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let mut b = b;
+        // On A: 0.5 (vox) + 0.1 (music L).
+        assert!((level(&mut b) - (0.5 * h + 0.1)).abs() < 1e-6);
+        // On B: 0.2 (input 2·2) + 0.1; only values differ.
+        let mut on_b = with_b.clone();
+        on_b.strips[0].input_set = InputSet::B;
+        let mut c = compile(&mut compiler, &on_b, 48);
+        assert_eq!(b.structure, c.structure);
+        assert!((level(&mut c) - (0.2 * h + 0.1)).abs() < 1e-6);
+        let changed: Vec<_> = c
+            .nodes
+            .iter()
+            .filter(|(id, n)| b.nodes[id].values != n.values)
+            .map(|(id, _)| *id)
+            .collect();
+        let ab = [
+            compiler.ids["strip/vox/ab/a"],
+            compiler.ids["strip/vox/ab/b"],
+        ];
+        assert_eq!(changed.len(), 2);
+        assert!(changed.iter().all(|id| ab.contains(id)));
+        // The switch ramps: halfway through a 48-sample ramp both sets are heard.
+        let node = |c: &Compiled, k: &str| c.nodes[&compiler.ids[k]].index;
+        b.plan.set_param(
+            b.plan.nodes[node(&b, "strip/vox/ab/a") as usize].id,
+            &[0.0],
+            48,
+        );
+        b.plan.set_param(
+            b.plan.nodes[node(&b, "strip/vox/ab/b") as usize].id,
+            &[1.0],
+            48,
+        );
+        let out = run(&mut b, &inputs, 1).0[&3][0].clone();
+        let mid = out[23];
+        assert!(mid > 0.2 * h + 0.1 && mid < 0.5 * h + 0.1, "{mid}");
+        assert!((out[47] - (0.2 * h + 0.1)).abs() < 1e-6);
+        // Repatching B while A is heard leaves A's node and the trim alone.
+        let mut re_b = with_b.clone();
+        re_b.strips[0].patch_b = vec![at(2, 1)];
+        let d = compile(&mut compiler, &re_b, 48);
+        for key in ["strip/vox/trim", "strip/vox/ab/a"] {
+            let id = compiler.ids[key];
+            assert_eq!(b.nodes[&id].signature, d.nodes[&id].signature, "{key}");
+        }
+        let id = compiler.ids["strip/vox/ab/b"];
+        assert_ne!(b.nodes[&id].signature, d.nodes[&id].signature);
+        // B needs a B set; a B set has one entry per channel.
+        let mut bad = base.clone();
+        bad.strips[0].input_set = InputSet::B;
+        assert!(bad.validate(2, 48).is_err());
+        bad.strips[0].patch_b = vec![at(1, 1), at(1, 2)];
+        assert!(bad.validate(2, 48).is_err());
+        // The show file: without a B set as before; with one, it round-trips.
+        let j = serde_json::to_value(&base.strips[0]).unwrap();
+        assert!(j.get("patch_b").is_none() && j.get("input_set").is_none());
+        let j = serde_json::to_value(&on_b.strips[0]).unwrap();
+        assert_eq!(j["input_set"], "b");
+        let back: crate::mix::model::Strip = serde_json::from_value(j).unwrap();
+        assert_eq!(back, on_b.strips[0]);
+    }
+
     #[test]
     fn polarity_trim_mute_and_nested_buses() {
         let mut m = mix();
@@ -3033,6 +3238,7 @@ mod tests {
         });
         m.buses.push(Bus {
             subgroup: true,
+            kind: None,
             fader_db: Db(-6.0206),
             ..bus("sub", Format::Stereo)
         });
@@ -3426,7 +3632,23 @@ mod tests {
             spread_pct: 0.0,
             divergence_pct: 0.0,
             lfe_db: crate::mix::chain::LFE_OFF_DB,
+            lfe_only: false,
         }
+    }
+
+    /// B2: "LFE only" sends the strip into the LFE alone.
+    #[test]
+    fn surround_panner_lfe_only() {
+        let mut m = Mix::default();
+        m.strips.push(strip("fx", Format::Mono, 1));
+        m.strips[0].surround = vec![Some(crate::mix::model::SurroundPos {
+            lfe_only: true,
+            ..pos(30.0)
+        })];
+        m.buses.push(bus("surround", Format::Surround51));
+        m.sends.push(send("fx", "surround", Tap::PostPan));
+        let (_, _, matrix) = m.strip_surround(&m.sends[0]).unwrap();
+        assert_eq!(matrix, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -3875,6 +4097,7 @@ mod tests {
             spread_pct: 20.0,
             divergence_pct: 30.0,
             lfe_db: -10.0,
+            lfe_only: false,
         })];
         m.buses.push(bus("surround", Format::Surround51));
         m.buses.push(Bus {
@@ -3943,6 +4166,7 @@ mod tests {
         Proc {
             id: id.into(),
             bypass: false,
+            branch: None,
             kind,
         }
     }
@@ -4043,6 +4267,7 @@ mod tests {
                     q: 1.0,
                     gain_db: 6.0,
                     slope_db_per_oct: None,
+                    enabled: true,
                 }],
             },
         );
@@ -4110,6 +4335,8 @@ mod tests {
                 ProcKind::DirectOut {
                     format: None,
                     commit_samples: None,
+                    downmix_set: None,
+                    pre_trim: false,
                 },
             ),
             node("fader", ProcKind::Fader {}),
@@ -4118,6 +4345,8 @@ mod tests {
                 ProcKind::DirectOut {
                     format: Some(Format::Stereo),
                     commit_samples: None,
+                    downmix_set: None,
+                    pre_trim: false,
                 },
             ),
         ];
@@ -4144,6 +4373,8 @@ mod tests {
             ProcKind::DirectOut {
                 format: None,
                 commit_samples: None,
+                downmix_set: None,
+                pre_trim: false,
             },
         ));
         assert!(m.validate(2, 48).is_err());
@@ -4262,5 +4493,164 @@ mod tests {
         // An unknown set is refused.
         m.buses[1].downmix_set = Some("nope".into());
         assert!(m.validate(1, 48).is_err());
+    }
+
+    fn direct_out(format: Option<Format>, downmix_set: Option<&str>, pre_trim: bool) -> ProcKind {
+        ProcKind::DirectOut {
+            format,
+            commit_samples: None,
+            downmix_set: downmix_set.map(str::to_string),
+            pre_trim,
+        }
+    }
+
+    /// C4, C5 (1.7.0): a direct out's own path runs only for it; one before the
+    /// trim reads the patched input.
+    #[test]
+    fn a_direct_out_has_its_own_path_and_can_read_before_the_trim() {
+        let mut m = mix();
+        m.strips[0].trim_db = -6.0206;
+        let mut osc = node("osc", tone());
+        osc.branch = Some("out".into());
+        m.strips[0].chain = vec![
+            node("out", direct_out(None, None, false)),
+            osc,
+            node("out-2", direct_out(None, None, true)),
+        ];
+        assert_eq!(m.validate(2, 48), Ok(()));
+        let slots = HashMap::from([
+            ("main".to_string(), 3),
+            ("vox".to_string(), 1),
+            ("vox/out-2".to_string(), 2),
+        ]);
+        let mut c = Compiler::default().compile(&m, 48, 0, &slots, &HashMap::new());
+        let out = run(&mut c, &Inputs(vec![vec![vec![0.5; 48]], vec![]]), 1);
+        // The oscillator on the path of `out` replaces its signal only.
+        assert!(out.0[&1][0].iter().any(|v| (v - 0.25).abs() > 1e-3));
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (out.0[&3][0][0] - 0.25 * h).abs() < 1e-5,
+            "the flow is untouched"
+        );
+        // Before the trim: the input as it comes.
+        assert_eq!(out.0[&2][0][0], 0.5);
+        // A node on a path is no tap and does not count for the named taps.
+        assert!(m.check_tap("vox", &Tap::After("osc".into())).is_err());
+        assert!(!m.taps("vox").contains(&Tap::After("osc".into())));
+        // Only processing goes on a path, and only on a direct out's.
+        let mut bad = m.clone();
+        bad.strips[0].chain[1].branch = Some("nope".into());
+        assert!(bad.validate(2, 48).is_err());
+        let mut bad = m.clone();
+        bad.strips[0].chain.push(Proc {
+            branch: Some("out".into()),
+            ..node("fader", ProcKind::Fader {})
+        });
+        assert!(bad.validate(2, 48).is_err());
+        // Deleting the direct out deletes its path.
+        let mut gone = m.clone();
+        crate::mix::chain::remove(&mut gone.strips[0].chain, "out");
+        assert_eq!(gone.strips[0].chain.len(), 1);
+    }
+
+    /// C3 (1.7.0): a direct out narrower than its strip takes its own preset, or
+    /// the mix's default; one wider is refused where it is set.
+    #[test]
+    fn a_direct_out_down_mixes_with_its_preset() {
+        use crate::mix::downmix::DownmixSet;
+        let mut m = Mix::fresh();
+        m.strips.push(strip("film", Format::Surround51, 1));
+        let mut own = DownmixSet {
+            id: "own".into(),
+            name: "Own".into(),
+            ..DownmixSet::reference()
+        };
+        let mut g = crate::mix::downmix::matrix_db(&own, Format::Surround51, Format::Stereo);
+        g[0][2] = Db(0.0); // C fully into L
+        own.matrices.push(crate::mix::downmix::Matrix {
+            from: Format::Surround51,
+            to: Format::Stereo,
+            gains_db: g,
+        });
+        m.settings.downmixes.push(own);
+        m.strips[0].chain = vec![
+            node("out", direct_out(Some(Format::Stereo), None, false)),
+            node(
+                "out-2",
+                direct_out(Some(Format::Stereo), Some("own"), false),
+            ),
+        ];
+        assert_eq!(m.validate(1, 48), Ok(()));
+        let slots = HashMap::from([("film".to_string(), 0), ("film/out-2".to_string(), 1)]);
+        let mut c = Compiler::default().compile(&m, 48, 0, &slots, &HashMap::new());
+        let out = run(&mut c, &surround_inputs(), 1);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let reference = 0.1 + 0.4 * h + 0.8 * h + 0.05 * 0.5;
+        assert!(
+            (out.0[&0][0][0] - reference).abs() < 1e-5,
+            "{}",
+            out.0[&0][0][0]
+        );
+        let edited = 0.1 + 0.4 + 0.8 * h + 0.05 * 0.5;
+        assert!(
+            (out.0[&1][0][0] - edited).abs() < 1e-5,
+            "{}",
+            out.0[&1][0][0]
+        );
+        assert!(direct_out(Some(Format::Surround71), None, false)
+            .too_wide(Format::Surround51)
+            .is_some());
+        assert!(direct_out(Some(Format::Mono), None, false)
+            .too_wide(Format::Surround51)
+            .is_none());
+        m.strips[0].chain[1] = node("out-2", direct_out(None, Some("nope"), false));
+        assert!(m.validate(1, 48).is_err(), "an unknown preset");
+    }
+
+    /// C7 (1.7.0): the meter reads at its tap; one whose point is gone reads at
+    /// the default again; a change of it rebuilds the plan.
+    #[test]
+    fn the_meter_reads_at_its_tap() {
+        #[derive(Default)]
+        struct Seen(HashMap<usize, f32>);
+        impl OutputSink for Seen {
+            fn write(&mut self, _: usize, _: usize, _: usize, _: &[f32]) {}
+            fn meter(&mut self, _: u32, slot: usize, chans: &[&[f32]]) {
+                self.0.insert(slot, chans[0][0]);
+            }
+        }
+        let mut m = mix();
+        m.strips[0].trim_db = -6.0206;
+        m.strips[0].fader_db = Db(-6.0206);
+        let inputs = Inputs(vec![
+            vec![vec![0.5; 48]],
+            vec![vec![0.1; 48], vec![0.2; 48]],
+        ]);
+        let play = |m: &Mix| {
+            let mut c = compile(&mut Compiler::default(), m, 48);
+            let mut seen = Seen::default();
+            c.plan.process(0, &inputs, &mut seen);
+            let slot = c.meters.iter().find(|(id, ..)| id == "vox").unwrap().1 as usize;
+            (seen.0[&slot], c.structure)
+        };
+        let (default, s0) = play(&m);
+        assert!((default - 0.125).abs() < 1e-4, "{default}");
+        m.strips[0].meter_tap = Some(Tap::Input);
+        assert_eq!(m.validate(2, 48), Ok(()));
+        let (input, s1) = play(&m);
+        assert_eq!(input, 0.5);
+        assert_ne!(s0, s1);
+        m.strips[0].meter_tap = Some(Tap::PreFader);
+        assert!((play(&m).0 - 0.25).abs() < 1e-4);
+        // Not the strip's width: refused.
+        m.strips[0].meter_tap = Some(Tap::PostPan);
+        assert!(m.validate(2, 48).is_err());
+        // A node that is gone: back to the default.
+        m.strips[0].meter_tap = Some(Tap::After("eq".into()));
+        assert!(m.validate(2, 48).is_err());
+        assert!(m.fit_meter_taps());
+        assert_eq!(m.strips[0].meter_tap, None);
+        m.buses[0].meter_tap = Some(Tap::PreFader);
+        assert_eq!(m.validate(2, 48), Ok(()));
     }
 }

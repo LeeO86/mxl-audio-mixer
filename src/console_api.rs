@@ -7,12 +7,16 @@
 //! - `POST /api/v1/{strips,buses}/<id>/move` `{"position": n}`: the console order of
 //!   the strips (or the buses) is the order of the mix's list; it is part of the
 //!   show, so every operator sees the same order.
+//! - `GET` / `PUT /api/v1/selection` `{"signal": "<strip or bus id>" | null}`: the
+//!   shared selection (D4, 1.7.0), one for the mix, for every client and a desk;
+//!   not saved. A change goes out on the events socket as `{"type":
+//!   "selection", "signal"}`.
 
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{patch, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,6 +32,7 @@ use crate::ops::App;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/v1/signals", patch(patch_signals))
+        .route("/api/v1/selection", get(selection).put(put_selection))
         .route(
             "/api/v1/strips/{id}/move",
             post(|s, p, b| move_signal(s, p, b, Kind::Strip)),
@@ -285,6 +290,26 @@ async fn move_signal(
             Kind::Bus => c.mix.buses.iter().map(|b| b.id.as_str()).collect(),
         };
         Ok::<_, Box<Response>>(Json(with_errors(json!(order), errors)).into_response())
+    };
+    run.await.unwrap_or_else(|r| *r)
+}
+
+async fn selection(State(app): State<App>) -> Response {
+    Json(json!({"signal": app.control().selection})).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionBody {
+    signal: Option<String>,
+}
+
+async fn put_selection(State(app): State<App>, bytes: axum::body::Bytes) -> Response {
+    let run = async {
+        let b: SelectionBody = body(&bytes)?;
+        let mut c = app.control();
+        c.select(b.signal).map_err(not_found)?;
+        Ok::<_, Box<Response>>(Json(json!({"signal": c.selection})).into_response())
     };
     run.await.unwrap_or_else(|r| *r)
 }

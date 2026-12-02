@@ -26,6 +26,7 @@
     "sends[4].tap_exact",
     "settings.downmix_set",
     "settings.downmixes",
+    "snapshots[0].signals.amb.chain_exact",
     "snapshots[0].signals.amb.members",
     "snapshots[0].signals.amb.surround",
     "snapshots[0].signals.back.members",
@@ -46,7 +47,9 @@
     "strips[1].chain[1]",
     "strips[2].chain[0].key.tap_exact",
     "strips[3].chain[0]",
+    "strips[3].chain_exact",
     "strips[3].members",
+    "strips[3].meter_tap",
     "strips[3].surround",
     "strips[3].unlinked",
     "strips[4].patch_exact",
@@ -79,9 +82,9 @@
     },
     {
       "commit_samples": null,
-      "format": null,
+      "format": "mono",
       "signal": "amb",
-      "tap": "pre-fader"
+      "tap": "input"
     }
   ],
   "sends": [

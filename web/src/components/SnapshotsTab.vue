@@ -194,8 +194,8 @@ async function downloadVersion(v) {
             <input :value="p.name" aria-label="Page name" @input="edit(() => (p.name = $event.target.value))" />
             <button class="btn small secondary" :aria-label="`Delete page ${p.name}`" @click="edit(() => l.pages.splice(pi, 1))">✕</button>
           </h4>
-          <div v-for="(id, i) in p.signals" :key="id" class="row tight" style="margin: 0.2rem 0">
-            <span style="flex: 1">{{ nameOf(id) }}</span>
+          <div v-for="(id, i) in p.signals" :key="`${i}:${id}`" class="row tight" style="margin: 0.2rem 0">
+            <span style="flex: 1" :class="{ muted: !id }">{{ id ? nameOf(id) : "(empty place)" }}</span>
             <button class="btn small secondary" :disabled="i === 0" @click="moveSignal(p, i, -1)">↑</button>
             <button class="btn small secondary" :disabled="i === p.signals.length - 1" @click="moveSignal(p, i, 1)">↓</button>
             <button class="btn small secondary" @click="edit(() => p.signals.splice(i, 1))">✕</button>

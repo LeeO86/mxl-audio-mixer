@@ -1,34 +1,19 @@
 <script setup>
-// Named down-mix settings (C8, 1.6.0): each is a gain matrix for every pair of formats, starting from
-// Adrian's downmix.json (the reference, or its "surround to side" variants) and edited cell by cell.
-// The mix uses one (or the parametric BS.775 levels of 1.5); a bus or monitor can use another. The
-// matrix shows the largest format of the mix (the widest bus or strip) into each narrower one by
-// default: rows are the target's channels, columns the source's, cells in dB (empty: off). Edits are a
-// draft until Apply; edited cells are marked against the reference.
+// Down-mix presets (C8; 1.7.0): each is a gain matrix for every pair of formats, starting from the
+// reference rules (downmix.json, ITU-R BS.775 style) and edited cell by cell. One preset is the default:
+// wherever a format narrows (a send into a bus, a direct out, a monitor, an output) it applies, unless the
+// bus, direct out or monitor picks another one there (a choice only). The matrix shows the largest format
+// of the mix (the widest bus or strip) into each narrower one by default: rows are the target's channels,
+// columns the source's, cells in dB (empty: off). Edits are a draft until Apply; edited cells are marked
+// against the reference. Older shows' levels (the parametric down-mix, the "surrounds to sides" rules,
+// normalisation) are presets of their own since 1.7.0, sounding as before.
 import { computed, ref, watch } from "vue";
 import ConfirmButton from "./ConfirmButton.vue";
-import DownmixEdit from "./DownmixEdit.vue";
-import { DEFAULT_DOWNMIX, FORMATS } from "../nodes.js";
+import { FORMATS, LABELS, downmixApplies } from "../nodes.js";
 import { api, dbValue } from "../api.js";
 import { act, live } from "../store.js";
 
-const LABELS = {
-  mono: ["M"],
-  stereo: ["L", "R"],
-  "3.0": ["L", "R", "C"],
-  "5.1": ["L", "R", "C", "LFE", "Ls", "Rs"],
-  "7.1": ["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs"],
-  "5.1.4": ["L", "R", "C", "LFE", "Ls", "Rs", "Ltf", "Rtf", "Ltr", "Rtr"],
-  "7.1.4": ["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs", "Ltf", "Rtf", "Ltr", "Rtr"],
-};
-const RULES = [
-  ["reference", "downmix.json"],
-  ["surround-to-side", "downmix.json, surrounds to sides"],
-  ["surround-to-side-and-rear", "downmix.json, surrounds to sides and rears"],
-];
-/** As the server's downmix::applies: the target lacks a channel of the source (not from mono, nor
- * stereo into mono: the pan law and the mono sum do those). */
-const applies = (from, to) => from !== "mono" && !(from === "stereo" && to === "mono") && LABELS[from].some((l) => !LABELS[to].includes(l));
+const applies = downmixApplies;
 
 const settings = computed(() => live.mix?.settings || {});
 const sets = computed(() => settings.value.downmixes || []);
@@ -41,11 +26,10 @@ const largest = computed(() => {
   return all.reduce((a, f) => (LABELS[f].length > LABELS[a].length ? f : a), "stereo");
 });
 
-function addSet(rules = "reference") {
+function addSet() {
   let n = sets.value.length + 1;
   while (sets.value.some((d) => d.id === `downmix-${n}`)) n++;
-  const name = RULES.find((r) => r[0] === rules)?.[1] || "Down-mix";
-  putSets([...sets.value, { id: `downmix-${n}`, name: `${name} ${n}`, rules, normalise: false }]);
+  putSets([...sets.value, { id: `downmix-${n}`, name: `Preset ${n}` }]);
   picked.value = `downmix-${n}`;
 }
 const change = (id, body) => putSets(sets.value.map((d) => (d.id === id ? { ...d, ...body } : d)));
@@ -117,47 +101,28 @@ const editedPairs = computed(() => (sets.value.find((d) => d.id === picked.value
 
 <template>
   <div class="downmixsets">
-    <div class="params">
-      <div>
-        <label>The mix's down-mix</label>
-        <select :value="settings.downmix_set || ''" aria-label="Mix down-mix" @change="setMix({ downmix_set: $event.target.value || null })">
-          <option value="">Parametric: centre, surround, LFE levels (BS.775, as 1.5)</option>
-          <option v-for="d in sets" :key="d.id" :value="d.id">{{ d.name }}</option>
-        </select>
-        <p class="note">A bus or monitor can use another one (its settings). The matrices cover every format; shown from the widest of this mix: {{ largest }}.</p>
-      </div>
-      <div v-if="!settings.downmix_set">
-        <DownmixEdit :value="settings.downmix || DEFAULT_DOWNMIX" label="Down-mix" @change="(d) => setMix({ downmix: d })" />
-      </div>
-    </div>
-
     <table class="sets">
       <thead>
-        <tr><th>Setting</th><th>Starts from</th><th>Normalise</th><th>Edited</th><th></th></tr>
+        <tr><th>Preset</th><th>Default</th><th>Edited</th><th></th></tr>
       </thead>
       <tbody>
-        <tr v-for="d in sets" :key="d.id" :class="{ picked: d.id === picked }" @click="picked = d.id">
+        <tr v-for="d in sets" :key="d.id" :class="{ picked: d.id === picked }" :data-preset="d.id" @click="picked = d.id">
           <td><input :value="d.name" :aria-label="`${d.id} name`" @change="change(d.id, { name: $event.target.value.trim() || d.name })" /></td>
-          <td>
-            <select :value="d.rules || 'reference'" :aria-label="`${d.id} rules`" @change="change(d.id, { rules: $event.target.value })">
-              <option v-for="[v, l] in RULES" :key="v" :value="v">{{ l }}</option>
-            </select>
-          </td>
-          <td><input type="checkbox" :checked="d.normalise" :aria-label="`${d.id} normalise`" @change="change(d.id, { normalise: $event.target.checked })" /></td>
+          <td><input type="radio" name="downmix-default" :checked="settings.downmix_set === d.id" :aria-label="`${d.name} is the default`" @change="setMix({ downmix_set: d.id })" /></td>
           <td class="muted small">{{ (d.matrices || []).length ? (d.matrices || []).map((m) => `${m.from}→${m.to}`).join(", ") : "—" }}</td>
-          <td><ConfirmButton small label="Delete" :aria-label="`Delete ${d.name}`" @confirm="remove(d.id)" /></td>
+          <td><ConfirmButton small label="Delete" :disabled="sets.length < 2" :aria-label="`Delete ${d.name}`" @confirm="remove(d.id)" /></td>
         </tr>
       </tbody>
     </table>
     <div class="row tight" style="margin-top: 0.4rem">
-      <button class="btn small secondary" @click="addSet('reference')">+ Down-mix setting</button>
-      <button class="btn small secondary" @click="addSet('surround-to-side')">+ Surrounds to sides</button>
+      <button class="btn small secondary" @click="addSet">+ Preset</button>
+      <span class="muted small">The default applies wherever a format narrows; a bus, direct out or monitor can pick another preset. Shown from the widest format of this mix: {{ largest }}.</span>
     </div>
 
     <template v-if="picked && sets.length">
       <div class="row tight pairpick" style="margin-top: 0.8rem; align-items: center">
         <label class="muted small">Matrix of</label>
-        <select v-model="picked" aria-label="Down-mix setting">
+        <select v-model="picked" aria-label="Down-mix preset">
           <option v-for="d in sets" :key="d.id" :value="d.id">{{ d.name }}</option>
         </select>
         <label class="muted small">from</label>
@@ -190,7 +155,7 @@ const editedPairs = computed(() => (sets.value.find((d) => d.id === picked.value
           <ConfirmButton small label="Apply" :disabled="!dirty" aria-label="Apply the matrix" @confirm="apply" />
           <button class="btn small secondary" :disabled="!dirty" @click="load">Undo</button>
           <ConfirmButton small label="Reset to the reference" :disabled="!grid.edited" aria-label="Reset the matrix" @confirm="resetPair" />
-          <span class="muted small">{{ grid.edited ? "Edited (marked cells differ from downmix.json)." : "As downmix.json." }} Edited pairs: {{ editedPairs.join(", ") || "none" }}.</span>
+          <span class="muted small">{{ grid.edited ? "Edited (marked cells differ from the reference rules)." : "As the reference rules." }} Edited pairs: {{ editedPairs.join(", ") || "none" }}.</span>
         </div>
         <p v-if="dirty" class="note">Applying fades the affected sends out and in: a brief dip.</p>
       </div>

@@ -10,15 +10,18 @@
 // bus it is taken from. Nodes are placed in columns by their routing depth; moved ones stay where they were
 // put (in this browser). Node ids of inputs, monitors and outputs start with "_" (no signal id does); Vue
 // Flow cannot take a ":" in an id. The view (zoom, pan, panels) survives a tab switch (App keeps it, C5).
+// Input sets (B5, 1.7.0): a strip's B patch is drawn dashed, the set that is not heard faint; click a strip
+// for its inputs: both sets (each opens the input dialog) and which one is heard.
 import { computed, nextTick, ref, watch } from "vue";
 import { VueFlow, useVueFlow } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import GraphNode from "./GraphNode.vue";
 import Pot from "./Pot.vue";
-import DownmixEdit from "./DownmixEdit.vue";
+import DownmixPick from "./DownmixPick.vue";
 import SurroundPad from "./SurroundPad.vue";
+import StripPatch from "./StripPatch.vue";
 import { DEFAULT_SEND_PAN, sendPanBed } from "../sendpan.js";
-import { DEFAULT_DOWNMIX, FORMATS, channelsOf, tapLabel } from "../nodes.js";
+import { FORMATS, channelsOf, tapLabel } from "../nodes.js";
 import { loadTaps, tapOptions } from "../taps.js";
 import { api, dbValue, fmtDb } from "../api.js";
 import { act, buses, inputName, isBus, isSubgroup, live, patchSend, patchSignal, select, sendOf, signalOf, store, stored, strips } from "../store.js";
@@ -33,10 +36,12 @@ const edges = ref([]);
 const editing = ref(null);
 const inputEdit = ref(0);
 const voutEdit = ref(0);
+const stripEdit = ref("");
 function closePanels() {
   editing.value = null;
   inputEdit.value = 0;
   voutEdit.value = 0;
+  stripEdit.value = "";
 }
 
 const COL = 250;
@@ -120,8 +125,12 @@ function build() {
 
   const e = [];
   for (const s of strips.value) {
+    const onB = s.input_set === "b" && (s.patch_b || []).length > 0;
     s.patch.forEach((p, ch) => {
-      if (p && "input" in p) e.push({ id: `patch:${s.id}:${ch}`, source: `_in_${p.input}`, target: s.id, class: "patch", label: `${p.channel}`, deletable: false, selectable: false });
+      if (p && "input" in p) e.push({ id: `patch:${s.id}:${ch}`, source: `_in_${p.input}`, target: s.id, class: `patch${onB ? " idle" : ""}`, label: `${p.channel}`, deletable: false, selectable: false });
+    });
+    (s.patch_b || []).forEach((p, ch) => {
+      if (p && "input" in p) e.push({ id: `patchb:${s.id}:${ch}`, source: `_in_${p.input}`, target: s.id, class: `patch b${onB ? "" : " idle"}`, label: `B ${p.channel}`, deletable: false, selectable: false });
     });
   }
   for (const x of mix.sends || []) {
@@ -213,7 +222,10 @@ function onEdgeClick({ edge }) {
   else if (edge.data?.vout) voutEdit.value = edge.data.vout;
 }
 function onNodeClick({ node }) {
-  if (node.id.startsWith("_in_")) {
+  if (strips.value.some((s) => s.id === node.id)) {
+    closePanels();
+    stripEdit.value = node.id;
+  } else if (node.id.startsWith("_in_")) {
     closePanels();
     openInput(Number(node.id.slice(4)));
   } else if (node.id.startsWith("_vout_")) {
@@ -257,8 +269,10 @@ const setPan = (change) => put({ pan: { ...DEFAULT_SEND_PAN, ...(current.value?.
 const sendPan = computed(() => !!panBed.value);
 const stripPan = computed(() => !sendPan.value && fromSig.value && !isBus(fromSig.value.id) && ["mono", "stereo"].includes(fromSig.value.format) && current.value.tap === "post-pan");
 const folds = computed(() => fromSig.value && toBus.value && channelsOf(fromSig.value.format) > channelsOf(toBus.value.format));
-const mixDownmix = computed(() => live.mix?.settings?.downmix || DEFAULT_DOWNMIX);
-const setBusDownmix = (d) => patchSignal(toBus.value.id, { downmix: d });
+
+// ---- a strip's input sets (B5) ----
+const editedStrip = computed(() => strips.value.find((s) => s.id === stripEdit.value) || null);
+const stripHeard = computed(() => (editedStrip.value?.input_set === "b" && (editedStrip.value?.patch_b || []).length ? "b" : "a"));
 
 // ---- an input: alias and MXL flow (C2, C3) ----
 const flows = ref([]);
@@ -306,7 +320,7 @@ function setVoutInputFormat(f) {
 <template>
   <div class="toolbar">
     <span class="caption">Routing graph</span>
-    <span class="muted small">Draw from a strip or bus to a bus to send, or into a virtual output to feed it; select a wire and press Delete to remove it; click it to edit. Click an input for its name and flow; double-click a strip, bus or monitor to open it.</span>
+    <span class="muted small">Draw from a strip or bus to a bus to send, or into a virtual output to feed it; select a wire and press Delete to remove it; click it to edit. Click an input for its name and flow, a strip for its input sets A/B; double-click a strip, bus or monitor to open it.</span>
     <span class="spacer"></span>
     <button class="btn secondary" @click="fitView()">Fit</button>
     <button class="btn secondary" @click="resetLayout">Arrange</button>
@@ -347,7 +361,6 @@ function setVoutInputFormat(f) {
         <SurroundPad :node="panNode" :size="140" @change="setPan" />
         <template v-if="current.pan">
           <Pot label="Position" unit="°" :value="current.pan.azimuth_deg" :min="-180" :max="180" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ azimuth_deg: v })" />
-          <Pot label="Spread" unit="%" :value="current.pan.spread_pct" :min="0" :max="100" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ spread_pct: v })" />
           <Pot label="Divergence" unit="% (C into L/R)" :value="current.pan.divergence_pct" :min="0" :max="100" :def="0" :fine="0.5" :digits="0" @change="(v) => setPan({ divergence_pct: v })" />
           <Pot label="LFE" unit="dB (−100: off)" :value="current.pan.lfe_db" :min="-100" :max="10" :def="-100" :fine="0.5" @change="(v) => setPan({ lfe_db: v })" />
           <button class="btn small secondary" @click="put({ pan: null })">Use the strip's panner</button>
@@ -360,20 +373,35 @@ function setVoutInputFormat(f) {
       </div>
       <div v-if="folds && toBus" class="downmixedit" data-send-downmix>
         <label>{{ fromSig.format }} → {{ toBus.format }}: down-mix into {{ toBus.name }}</label>
-        <template v-if="toBus.downmix">
-          <DownmixEdit :value="toBus.downmix" label="Bus down-mix" @change="setBusDownmix" />
-          <button class="btn small secondary" @click="setBusDownmix(null)">Use the mix's down-mix</button>
-        </template>
-        <template v-else>
-          <p class="note">The mix's down-mix (Settings); an own one applies to everything wider arriving at {{ toBus.name }}.</p>
-          <button class="btn small secondary" @click="setBusDownmix({ ...mixDownmix })">Own down-mix</button>
-        </template>
+        <DownmixPick :value="toBus.downmix_set" label="Bus down-mix preset" @change="(v) => patchSignal(toBus.id, { downmix_set: v })" />
+        <p class="note">The preset applies to everything wider arriving at {{ toBus.name }} (presets: Settings).</p>
       </div>
       <div class="row">
         <button class="btn small" :class="current.mute ? 'danger' : 'secondary'" :aria-pressed="current.mute" @click="put({ mute: !current.mute })">Mute</button>
         <button class="btn small" :class="current.phase ? 'bypass' : 'secondary'" :aria-pressed="current.phase" @click="put({ phase: !current.phase })">Ø</button>
         <button class="btn small secondary" @click="remove">Remove</button>
         <button class="btn small secondary" @click="editing = null">Close</button>
+      </div>
+    </div>
+    <div v-else-if="editedStrip" class="panel graphsend" data-strip-inputs>
+      <h3>{{ editedStrip.name }} <span class="muted small">inputs</span></h3>
+      <div class="row">
+        <label>A</label>
+        <StripPatch :signal="editedStrip" set="a" />
+      </div>
+      <div class="row">
+        <label>B</label>
+        <StripPatch :signal="editedStrip" set="b" />
+      </div>
+      <div class="row" role="group" aria-label="Input set heard">
+        <label>Heard</label>
+        <button v-for="x in ['a', 'b']" :key="x" class="btn small" :class="stripHeard === x ? '' : 'secondary'" :aria-pressed="stripHeard === x" :disabled="x === 'b' && !(editedStrip.patch_b || []).length" @click="patchSignal(editedStrip.id, { input_set: x })">
+          {{ x.toUpperCase() }}
+        </button>
+      </div>
+      <p class="note">Two input sets: the switch crossfades (the strip's processing stays). The logic's "Set input A/B" switches too. Double-click the strip for its processing.</p>
+      <div class="row">
+        <button class="btn small secondary" @click="stripEdit = ''">Close</button>
       </div>
     </div>
     <div v-else-if="editedInput" class="panel graphsend" data-input-edit>

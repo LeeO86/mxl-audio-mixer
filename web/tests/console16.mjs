@@ -267,14 +267,16 @@ try {
   await editor.getByRole("button", { name: "Save views" }).click();
   await until("view Talk saved", async () => {
     const l = (await api("/api/v1/layouts")).find((x) => x.name === "Talk");
-    return l && l.pages[0].signals.join() === "main,v16,vox" && l.pages[1].signals.join() === "gtr";
+    // A new bank starts as empty places (1.7.0 D5): the items fill the first ones.
+    const ids = (p) => p.signals.filter(Boolean).join();
+    return l && ids(l.pages[0]) === "main,v16,vox" && ids(l.pages[1]) === "gtr" && l.pages[0].signals.slice(0, 3).join() === "main,v16,vox";
   });
-  await until("the Talk view shown", async () => (await page.locator(".strips > .slot").evaluateAll((els) => els.map((e) => e.dataset.slot))).join() === "main,v16,vox");
+  await until("the Talk view shown", async () => (await page.locator(".strips > .slot").evaluateAll((els) => els.map((e) => e.dataset.slot).filter((id) => !id.startsWith(":gap")))).join() === "main,v16,vox");
   await page.screenshot({ path: `${out}/amx16-B3-custom-view.png` });
   // In a custom view a drag changes the view, not the show's order.
   await page.locator('[data-slot="vox"] .grip').focus();
   await page.keyboard.press("ArrowLeft");
-  await until("vox before the VCA in the view", async () => (await api("/api/v1/layouts")).find((x) => x.name === "Talk").pages[0].signals.join() === "main,vox,v16");
+  await until("vox before the VCA in the view", async () => (await api("/api/v1/layouts")).find((x) => x.name === "Talk").pages[0].signals.filter(Boolean).join() === "main,vox,v16");
   await tools.getByRole("button", { name: "All strips" }).click();
   pass("B3: Inputs and Buses views; a custom view (a bus, a VCA, a strip; a second bank) made in the view editor, saved in the show; moving in it changes the view");
 

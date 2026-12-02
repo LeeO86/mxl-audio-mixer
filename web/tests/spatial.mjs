@@ -120,39 +120,27 @@ try {
   await page.keyboard.press("Escape");
   pass(`surround panner: Vox's strip panner (no block), pad clicked to ${az}°`);
 
-  // Down-mix: the global one in Settings (a draft until Apply), a bus's own in its settings.
+  // Down-mix presets (1.7.0, C8): a new preset made the default in Settings, then a bus's own preset in its
+  // settings (a choice only, no levels there).
   await page.goto(`${base}/#settings`);
-  // A new show uses the downmix.json reference (1.6.0, C8): the parametric one first.
-  await page.getByLabel("Mix down-mix").selectOption("");
-  await until("the parametric down-mix", async () => (await api("/api/v1/mix/settings")).downmix_set === undefined);
-  await page.getByLabel("Down-mix: centre value").fill("-6");
-  await page.getByLabel("Down-mix: centre value").press("Tab");
-  if ((await api("/api/v1/mix/settings")).downmix.centre_db !== -3) throw new Error("applied before Apply");
-  await page.getByLabel("Down-mix: normalise").check();
-  await page.getByLabel("Down-mix: apply").click();
-  await page.waitForTimeout(300);
-  if ((await api("/api/v1/mix/settings")).downmix.centre_db !== -3) throw new Error("applied without the second press");
-  await page.getByLabel("Down-mix: apply").click();
-  await until("global down-mix", async () => {
-    const d = (await api("/api/v1/mix/settings")).downmix;
-    return d.centre_db === -6 && d.normalise === true;
-  });
+  await page.getByRole("button", { name: "+ Preset" }).click();
+  const preset = await until("a new preset", async () => (await api("/api/v1/mix/settings")).downmixes?.find((d) => d.id !== "reference"));
+  await page.getByLabel(`${preset.name} is the default`).check();
+  await until("the new preset is the default", async () => (await api("/api/v1/mix/settings")).downmix_set === preset.id);
+  for (const gone of ["Starts from", "Normalise", "+ Surrounds to sides"]) if (await page.getByText(gone, { exact: true }).count()) throw new Error(`${gone} is still there`);
   await page.screenshot({ path: `${out}/spatial-settings-downmix.png`, fullPage: true });
-  pass("global down-mix: centre −6 dB, normalised, after Apply");
+  await page.getByLabel("Reference is the default").check();
+  await until("the reference is the default again", async () => (await api("/api/v1/mix/settings")).downmix_set === "reference");
+  pass(`down-mix presets: ${preset.name} made the default, then the reference again`);
   await page.goto(`${base}/#processing`);
   await page.getByLabel("Signal", { exact: true }).selectOption("main");
-  await page.getByLabel("Own down-mix").click();
-  await until("main has its own down-mix", async () => (await api("/api/v1/buses/main")).downmix?.centre_db === -6);
-  await page.getByLabel("Bus down-mix: LFE value").fill("0");
-  await page.getByLabel("Bus down-mix: LFE value").press("Tab");
-  await page.getByLabel("Bus down-mix: apply").click();
-  await page.getByLabel("Bus down-mix: apply").click();
-  await until("main LFE at 0 dB", async () => (await api("/api/v1/buses/main")).downmix?.lfe_db === 0);
+  await page.getByLabel("Bus down-mix preset").selectOption(preset.id);
+  await until("main has its own preset", async () => (await api("/api/v1/buses/main")).downmix_set === preset.id);
+  if (await page.getByLabel("Bus down-mix: centre value").count()) throw new Error("levels are editable in the bus");
   await page.screenshot({ path: `${out}/spatial-bus-downmix.png`, fullPage: true });
-  await page.getByLabel("Use the mix's down-mix").click();
-  await page.getByLabel("Use the mix's down-mix").click();
-  await until("main follows the mix again", async () => (await api("/api/v1/buses/main")).downmix === undefined);
-  pass("bus down-mix: own (LFE 0 dB), then the mix's again");
+  await page.getByLabel("Bus down-mix preset").selectOption("");
+  await until("main follows the default again", async () => (await api("/api/v1/buses/main")).downmix_set === undefined);
+  pass("bus down-mix: its own preset, then the default again");
 
   if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
 } finally {

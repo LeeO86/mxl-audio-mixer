@@ -15,6 +15,8 @@ pub const MAX_GAIN_DB: f64 = 10.0;
 pub const MAX_FADER_DB: f64 = 15.0;
 /// Trim range, ± dB.
 pub const TRIM_RANGE_DB: f64 = 42.0;
+/// Largest mic preamp gain (D6), dB.
+pub const PREAMP_MAX_DB: f64 = 70.0;
 /// Default parameter ramp (§2).
 pub const DEFAULT_RAMP_MS: f64 = 10.0;
 /// Longest parameter ramp accepted.
@@ -162,6 +164,10 @@ pub struct Strip {
     /// Measure loudness (§7) at the post-fader point.
     #[serde(default)]
     pub loudness: bool,
+    /// Where the console's meter reads (C7, 1.7.0); `None`: after the fader,
+    /// before the mute (A3). Left out of the JSON while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_tap: Option<Tap>,
     /// The strip's colour on the console, `#rrggbb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
@@ -195,6 +201,53 @@ pub struct Strip {
     /// moves them all and keeps their offsets.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unlinked: bool,
+    /// The mic preamp of its source (D6, 1.7.0): stored only, written when
+    /// not the default.
+    #[serde(default, skip_serializing_if = "Preamp::is_default")]
+    pub preamp: Preamp,
+    /// The B input set (B5, 1.7.0): per strip channel its source, as `patch`
+    /// (the A set). Empty: none. Left out of the JSON while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patch_b: Vec<Option<Patch>>,
+    /// The input set the strip reads (B5): `a` (`patch`, the default) or `b`
+    /// (`patch_b`). Both are in the plan; a switch crossfades.
+    #[serde(default, skip_serializing_if = "InputSet::is_a")]
+    pub input_set: InputSet,
+}
+
+/// A strip's input set (B5, 1.7.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputSet {
+    #[default]
+    A,
+    B,
+}
+
+impl InputSet {
+    pub fn is_a(&self) -> bool {
+        *self == InputSet::A
+    }
+}
+
+/// A mic preamp's settings (D6, 1.7.0): stored and shown only. The mixer
+/// neither applies them nor sends them anywhere (later they are mapped to
+/// stageboxes, OSC / IS-12). The strip's own gain stays `trim_db`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preamp {
+    /// 0 to [`PREAMP_MAX_DB`] in 1 dB steps.
+    #[serde(default)]
+    pub gain_db: f64,
+    /// +48 V phantom power.
+    #[serde(default)]
+    pub phantom: bool,
+}
+
+impl Preamp {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// One position of a strip's surround panner (A6–A8), as the surround panner
@@ -213,6 +266,10 @@ pub struct SurroundPos {
     pub divergence_pct: f64,
     #[serde(default = "lfe_off")]
     pub lfe_db: f64,
+    /// Into the LFE only (B2, 1.7.0): no main speaker, the LFE at `lfe_db`
+    /// (at 0 dB while that is off).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lfe_only: bool,
 }
 
 impl SurroundPos {
@@ -294,6 +351,21 @@ fn yes() -> bool {
     true
 }
 
+/// What a bus is for (D1, 1.7.0): a label for the operator and a desk.
+/// Routing is the same for every type (any bus can feed any other, without a
+/// loop). Only what was there before stays: a `subgroup` takes its sends
+/// post-fader at 0 dB (C12), a mix-minus follows its `minus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BusType {
+    #[default]
+    Main,
+    Subgroup,
+    Aux,
+    Matrix,
+    Minus,
+}
+
 /// A summing bus: the sum of its sends → processing → fader and mute.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -307,6 +379,10 @@ pub struct Bus {
     pub chain: Vec<Proc>,
     #[serde(default)]
     pub loudness: bool,
+    /// Where the console's meter reads (C7, 1.7.0); `None`: the bus's output.
+    /// Left out of the JSON while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_tap: Option<Tap>,
     /// Delay compensation (§4.4): sends with less latency are delayed to the
     /// largest. Off for minimum-latency paths (talkback, IFB).
     #[serde(default = "yes")]
@@ -327,6 +403,11 @@ pub struct Bus {
     /// post-pan) at 0 dB, whatever the send says; its fader is the group level.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subgroup: bool,
+    /// Its type (D1, 1.7.0), see [`Bus::bus_type`]. `None` only until the mix
+    /// is staged (a show of 1.6 or before, a new bus): then it follows
+    /// `subgroup` and `minus`.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<BusType>,
     /// The down-mix of everything arriving here from a wider format (D2);
     /// `None`: the mix's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -371,6 +452,9 @@ impl Strip {
         if self.surround.len() != surround_entries(self.format) {
             self.surround.clear();
         }
+        if !self.patch_b.is_empty() {
+            self.patch_b.resize(n, None);
+        }
     }
 
     /// A strip with the defaults of §5: unpatched, 0 dB, unmuted, centred.
@@ -389,6 +473,7 @@ impl Strip {
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -398,7 +483,24 @@ impl Strip {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: InputSet::A,
         }
+    }
+
+    /// The patch of the input set the strip reads (B5).
+    pub fn active_patch(&self) -> &[Option<Patch>] {
+        match self.input_set {
+            InputSet::B => &self.patch_b,
+            InputSet::A => &self.patch,
+        }
+    }
+
+    /// Every channel source of both input sets (B5): both are in the plan, so
+    /// both count for the signal order and loops.
+    pub fn patches(&self) -> impl Iterator<Item = &Option<Patch>> {
+        self.patch.iter().chain(&self.patch_b)
     }
 }
 
@@ -430,6 +532,7 @@ impl Bus {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,
@@ -437,9 +540,15 @@ impl Bus {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
+    }
+
+    /// Its type (D1): main until the mix is staged when none is set.
+    pub fn bus_type(&self) -> BusType {
+        self.kind.unwrap_or_default()
     }
 }
 
@@ -955,6 +1064,9 @@ impl Mix {
             return None;
         }
         let pan = |p: &SurroundPos, inputs| {
+            if p.lfe_only {
+                return super::spatial::lfe_only(bus.format, inputs, p.lfe_db);
+            }
             super::spatial::surround_pan(
                 bus.format,
                 inputs,
@@ -1103,7 +1215,19 @@ impl Mix {
                     serde_json::to_string(&s.format).unwrap_or_default()
                 ));
             }
-            for p in s.patch.iter().flatten() {
+            if !s.patch_b.is_empty() && s.patch_b.len() != n {
+                return Err(format!(
+                    "strip {}: patch_b needs {n} entries (or none)",
+                    s.id
+                ));
+            }
+            if s.input_set == InputSet::B && s.patch_b.is_empty() {
+                return Err(format!(
+                    "strip {}: input_set b needs a B input set (patch_b)",
+                    s.id
+                ));
+            }
+            for p in s.patches().flatten() {
                 let p = match p {
                     Patch::Input(p) => p,
                     Patch::Signal(p) => {
@@ -1145,6 +1269,13 @@ impl Mix {
                         crate::engine::MAX_CHANNELS
                     ));
                 }
+            }
+            let g = s.preamp.gain_db;
+            if !(0.0..=PREAMP_MAX_DB).contains(&g) || g.fract() != 0.0 {
+                return Err(format!(
+                    "strip {}: preamp gain_db must be a whole dB from 0 to {PREAMP_MAX_DB}",
+                    s.id
+                ));
             }
             if !(-TRIM_RANGE_DB..=TRIM_RANGE_DB).contains(&s.trim_db) {
                 return Err(format!(
@@ -1219,6 +1350,13 @@ impl Mix {
         }
         for m in &self.control_room.monitors {
             known(&format!("monitor {}", m.id), &m.downmix_set)?;
+        }
+        for (id, chain) in self.chains() {
+            for p in chain {
+                if let ProcKind::DirectOut { downmix_set, .. } = &p.kind {
+                    known(&format!("{id}: direct out {}", p.id), downmix_set)?;
+                }
+            }
         }
         for b in &self.buses {
             check_name(&b.name)?;
@@ -1351,7 +1489,56 @@ impl Mix {
             }
         }
         self.validate_virtual_outputs(inputs)?;
+        self.validate_meter_taps()
+    }
+
+    /// Where `id`'s meter reads (C7, 1.7.0), if not the default.
+    pub fn meter_tap(&self, id: &str) -> Option<&Tap> {
+        self.strip(id)
+            .and_then(|s| s.meter_tap.as_ref())
+            .or_else(|| self.bus(id).and_then(|b| b.meter_tap.as_ref()))
+    }
+
+    /// A meter tap is one of the signal's taps in the signal's own width (not a
+    /// mono strip's post-pan).
+    fn validate_meter_taps(&self) -> Result<(), String> {
+        for (id, _) in self.chains() {
+            let Some(tap) = self.meter_tap(id) else {
+                continue;
+            };
+            let at = |e: String| format!("{id}: meter_tap: {e}");
+            self.check_tap(id, tap).map_err(at)?;
+            if self.tap_format(id, tap) != self.signal(id).map(|s| s.1) {
+                return Err(at("the meter reads the signal in its own width".into()));
+            }
+        }
         Ok(())
+    }
+
+    /// Meter taps whose point is gone (a deleted node, a format change) read
+    /// the default point again (C7). Returns whether one changed.
+    pub fn fit_meter_taps(&mut self) -> bool {
+        let gone: Vec<String> = self
+            .chains()
+            .filter(|(id, _)| {
+                self.meter_tap(id).is_some_and(|t| {
+                    self.check_tap(id, t).is_err()
+                        || self.tap_format(id, t) != self.signal(id).map(|s| s.1)
+                })
+            })
+            .map(|(id, _)| id.to_string())
+            .collect();
+        for s in &mut self.strips {
+            if gone.contains(&s.id) {
+                s.meter_tap = None;
+            }
+        }
+        for b in &mut self.buses {
+            if gone.contains(&b.id) {
+                b.meter_tap = None;
+            }
+        }
+        !gone.is_empty()
     }
 
     /// Every output a chain publishes (C4, C5): the direct outs of the strips
@@ -1400,12 +1587,12 @@ impl Mix {
         };
         for s in &mut self.strips {
             if s.id == o.signal {
-                s.chain.retain(|p| p.id != o.node);
+                super::chain::remove(&mut s.chain, &o.node);
             }
         }
         for b in &mut self.buses {
             if b.id == o.signal {
-                b.chain.retain(|p| p.id != o.node);
+                super::chain::remove(&mut b.chain, &o.node);
             }
         }
         true
@@ -1465,6 +1652,7 @@ impl Mix {
                     Proc {
                         id: super::chain::next_id(&s.chain, &kind),
                         bypass: false,
+                        branch: None,
                         kind,
                     },
                 );
@@ -1475,6 +1663,7 @@ impl Mix {
                 s.chain.push(Proc {
                     id: super::chain::next_id(&s.chain, &kind),
                     bypass: false,
+                    branch: None,
                     kind,
                 });
                 at = s.chain.len();
@@ -1484,9 +1673,12 @@ impl Mix {
                 Proc {
                     id: super::chain::MAIN_DIRECT_OUT.into(),
                     bypass: false,
+                    branch: None,
                     kind: ProcKind::DirectOut {
                         format: o.format,
                         commit_samples: o.commit_samples,
+                        downmix_set: None,
+                        pre_trim: false,
                     },
                 },
             );
@@ -1592,6 +1784,7 @@ impl Mix {
             .chain(id)
             .unwrap_or_default()
             .iter()
+            .filter(|p| p.branch.is_none())
             .map(|p| Tap::After(p.id.clone()));
         TAP_NAMES
             .iter()
@@ -1669,13 +1862,15 @@ impl Mix {
                 Err(format!("bus {id} has no input or post-pan tap"))
             }
             (Some(_), Tap::After(node)) => {
-                if self
+                match self
                     .chain(id)
-                    .is_some_and(|c| c.iter().any(|p| &p.id == node))
+                    .and_then(|c| c.iter().find(|p| &p.id == node))
                 {
-                    Ok(())
-                } else {
-                    Err(format!("{id} has no node {node}"))
+                    Some(p) if p.branch.is_some() => Err(format!(
+                        "{id}: node {node} is on a direct out's path, not in the flow"
+                    )),
+                    Some(_) => Ok(()),
+                    None => Err(format!("{id} has no node {node}")),
                 }
             }
             _ => Ok(()),
@@ -1684,9 +1879,11 @@ impl Mix {
 
     /// The chain positions of a named tap: the index of the first node of
     /// `category` and one past the last (both 0 without such a node).
+    /// Nodes on a direct out's path (C4) do not count.
     pub fn category_span(chain: &[Proc], category: Category) -> (usize, usize) {
-        let first = chain.iter().position(|p| p.kind.category() == category);
-        let last = chain.iter().rposition(|p| p.kind.category() == category);
+        let of = |p: &Proc| p.branch.is_none() && p.kind.category() == category;
+        let first = chain.iter().position(of);
+        let last = chain.iter().rposition(of);
         match (first, last) {
             (Some(f), Some(l)) => (f, l + 1),
             _ => (0, 0),
@@ -1723,6 +1920,22 @@ impl Mix {
             })
         }));
         all
+    }
+
+    /// Give every bus its type (D1): one without (an older show, a new bus)
+    /// gets it from `subgroup` and `minus`; `subgroup` (C12) follows the type.
+    pub fn settle_bus_types(&mut self) {
+        for b in &mut self.buses {
+            let t = b.kind.unwrap_or(if b.subgroup {
+                BusType::Subgroup
+            } else if b.minus.is_some() {
+                BusType::Minus
+            } else {
+                BusType::Main
+            });
+            b.kind = Some(t);
+            b.subgroup = t == BusType::Subgroup;
+        }
     }
 
     /// Whether `id` is a subgroup bus (C12).
@@ -1764,7 +1977,7 @@ impl Mix {
         }
         // A strip reading a signal (D1) comes after it.
         for st in &self.strips {
-            for p in st.patch.iter().flatten() {
+            for p in st.patches().flatten() {
                 if let Some(id) = self.patch_signal(p).and_then(|(x, _)| self.signal_id(&x)) {
                     feeds.entry(st.id.as_str()).or_default().push(id);
                 }
@@ -1855,7 +2068,7 @@ impl Mix {
             feeds.entry(bus).or_default().push(s.from.as_str());
         }
         for st in &self.strips {
-            for p in st.patch.iter().flatten() {
+            for p in st.patches().flatten() {
                 if let Some(id) = self.patch_signal(p).and_then(|(x, _)| self.signal_id(&x)) {
                     feeds.entry(st.id.as_str()).or_default().push(id);
                 }
@@ -1874,7 +2087,7 @@ impl Mix {
             }
             if mix
                 .strip(id)
-                .is_some_and(|s| s.patch.iter().flatten().any(reads))
+                .is_some_and(|s| s.patches().flatten().any(reads))
             {
                 return Some(vec![id.to_string()]);
             }
@@ -1928,7 +2141,7 @@ impl Mix {
         self.outputs.retain(|o| o.signal != id);
         // Strip channels that read it are unpatched (D1).
         for s in &mut self.strips {
-            for p in &mut s.patch {
+            for p in s.patch.iter_mut().chain(&mut s.patch_b) {
                 if matches!(p, Some(Patch::Signal(x)) if x.signal == id) {
                     *p = None;
                 }
@@ -1994,10 +2207,15 @@ impl Mix {
         self.remove_from_layouts(id);
     }
 
-    /// Take `id` (a signal or VCA) out of every layout page.
+    /// Take `id` (a signal or VCA) out of every layout page: its place stays,
+    /// empty, so the others do not move (D5).
     pub fn remove_from_layouts(&mut self, id: &str) {
         for p in self.layouts.iter_mut().flat_map(|l| l.pages.iter_mut()) {
-            p.signals.retain(|s| s != id);
+            for s in &mut p.signals {
+                if s.as_deref() == Some(id) {
+                    *s = None;
+                }
+            }
         }
     }
 }
@@ -2061,6 +2279,7 @@ pub(crate) mod tests {
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -2070,6 +2289,9 @@ pub(crate) mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
+            patch_b: Vec::new(),
+            input_set: Default::default(),
         }
     }
 
@@ -2082,6 +2304,7 @@ pub(crate) mod tests {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,
@@ -2089,6 +2312,7 @@ pub(crate) mod tests {
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         }
@@ -2207,6 +2431,7 @@ pub(crate) mod tests {
         mix.buses.push(bus("main", Format::Stereo));
         mix.buses.push(Bus {
             subgroup: true,
+            kind: None,
             ..bus("sub", Format::Stereo)
         });
         let mut a = Strip {
@@ -2537,7 +2762,8 @@ pub(crate) mod tests {
         assert_eq!(mix.sends.len(), 1);
         assert_eq!(mix.vcas[0].members, ["gtr"]);
         assert!(mix.mute_groups[0].members.is_empty());
-        assert_eq!(mix.layouts[0].pages[0].signals, ["main"]);
+        // Its place in the bank stays, empty (D5).
+        assert_eq!(mix.layouts[0].pages[0].signals, [None, Some("main".into())]);
         assert_eq!(mix.control_room.monitors[0].source, None);
         assert_eq!(mix.control_room.sources.len(), 1, "main stays");
         assert_eq!(mix.control_room.talkback.destinations[0].return_feed, None);
@@ -2586,6 +2812,52 @@ pub(crate) mod tests {
         assert_eq!(mix.all_sends(), all);
         let json = serde_json::to_value(&mix.buses[1]).unwrap();
         assert!(json.get("subgroup").is_none(), "not written while off");
+    }
+
+    /// D1 (1.7.0): a 1.6 show's subgroup and mix-minus get their type; the
+    /// type is written and read back; `subgroup` follows it.
+    #[test]
+    fn bus_types_settle_from_older_shows() {
+        let old = serde_json::json!([
+            {"id": "a", "name": "A", "format": "stereo", "fader_db": 0.0, "mute": false},
+            {"id": "s", "name": "S", "format": "stereo", "fader_db": 0.0, "mute": false, "subgroup": true},
+            {"id": "m", "name": "M", "format": "stereo", "fader_db": 0.0, "mute": false, "minus": {"of": "a"}},
+            {"id": "x", "name": "X", "format": "mono", "fader_db": 0.0, "mute": false, "type": "matrix"}
+        ]);
+        let mut mix = Mix {
+            buses: serde_json::from_value(old).unwrap(),
+            ..Mix::default()
+        };
+        assert_eq!(mix.buses[0].bus_type(), BusType::Main, "none yet: main");
+        mix.settle_bus_types();
+        let types: Vec<BusType> = mix.buses.iter().map(|b| b.bus_type()).collect();
+        assert_eq!(
+            types,
+            [
+                BusType::Main,
+                BusType::Subgroup,
+                BusType::Minus,
+                BusType::Matrix
+            ]
+        );
+        // Written with its type; a subgroup also with the flag (1.6 reads that).
+        let json = serde_json::to_value(&mix.buses).unwrap();
+        assert_eq!(json[0]["type"], "main");
+        assert_eq!(
+            (&json[1]["type"], &json[1]["subgroup"]),
+            (&serde_json::json!("subgroup"), &serde_json::json!(true))
+        );
+        let back: Vec<Bus> = serde_json::from_value(json).unwrap();
+        assert_eq!(back, mix.buses);
+        // The type wins over the flag; aux, matrix and minus are labels.
+        mix.buses[1].kind = Some(BusType::Aux);
+        mix.buses[2].kind = Some(BusType::Main);
+        mix.settle_bus_types();
+        assert!(!mix.buses[1].subgroup);
+        assert!(mix.buses[2].minus.is_some(), "the mix-minus stays");
+        assert_eq!(mix.buses[2].bus_type(), BusType::Main);
+        let bad = serde_json::json!({"id": "b", "name": "B", "format": "mono", "fader_db": 0.0, "mute": false, "type": "sum"});
+        assert!(serde_json::from_value::<Bus>(bad).is_err());
     }
 
     /// A 1.4.x show's mix loads; written back it has no 1.5 fields (no `pan`,

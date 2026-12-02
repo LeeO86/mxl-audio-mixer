@@ -149,10 +149,8 @@ struct MonitorBody {
     #[serde(default, deserialize_with = "present")]
     bass_management: Option<Option<BassManagement>>,
     publish: Option<bool>,
-    /// The monitor's own down-mix (`null`: the mix's).
-    #[serde(default, deserialize_with = "present")]
-    downmix: Option<Option<crate::mix::format::Downmix>>,
-    /// Its own named down-mix (`null`: none, C8).
+    /// Its down-mix preset (`null`: the mix's default, C8). The parametric
+    /// `downmix` of 1.6 and older is refused since 1.7.0.
     #[serde(default, deserialize_with = "present")]
     downmix_set: Option<Option<String>>,
     ramp_ms: Option<f64>,
@@ -188,7 +186,6 @@ impl MonitorBody {
             calibration_spl,
             bass_management,
             publish,
-            downmix,
             downmix_set
         );
         let n = m.format.channels();

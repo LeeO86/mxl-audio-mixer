@@ -312,11 +312,11 @@ mod tests {
             pages: vec![
                 crate::mix::show::Page {
                     name: "Talent".into(),
-                    signals: vec!["s1".into(), "s2".into()],
+                    signals: vec![Some("s1".into()), Some("s2".into())],
                 },
                 crate::mix::show::Page {
                     name: "Band".into(),
-                    signals: vec!["s3".into()],
+                    signals: vec![Some("s3".into())],
                 },
             ],
         });

@@ -4,13 +4,14 @@
 // sends feed a 5.1, 7.1, 5.1.4 or 7.1.4 bus shows a surround button instead (1.7.0 A4: one or the other,
 // so every strip has the same height; the L/R pan is then in its dialog): it opens the surround panner (`surround` on the strip; it pans those sends, the L/R pan the others). A mono or stereo strip
 // has one position; a wider strip one per channel (the LFE stays 1:1), and "Restore 1:1" removes them.
+// 1.7.0: the pad's distance from the centre is the spread (B3), the height a slider beside it (B4), and
+// "LFE only" (B2) sends a position into the LFE alone.
 import { computed, ref } from "vue";
 import MiniPot from "./MiniPot.vue";
 import Modal from "./Modal.vue";
 import SurroundPad from "./SurroundPad.vue";
 import { fmtPan } from "../api.js";
 import { channelLabels } from "../console.js";
-import { HEIGHT_LAYOUTS } from "../nodes.js";
 import { sendPanBed } from "../sendpan.js";
 import { isSubgroup, patchSignal, sends, signalOf } from "../store.js";
 
@@ -37,7 +38,6 @@ const narrow = computed(() => s.value.format === "mono" || s.value.format === "s
 const positions = computed(() => s.value.surround || []);
 const active = computed(() => positions.value.some(Boolean));
 const offered = computed(() => postPan.value.length > 0 || active.value);
-const height = computed(() => HEIGHT_LAYOUTS.has(layout.value));
 
 const fmtAz = (a) => {
   const v = Math.round(a || 0);
@@ -130,10 +130,11 @@ const padNode = (p) => ({ layout: layout.value, ...DEFAULT, ...p });
         <div class="surround1">
           <SurroundPad :node="padNode(positions[0])" :size="220" @change="(b) => setPos(0, b)" />
           <div class="surpots">
-            <MiniPot v-if="height" label="Height" :value="positions[0]?.elevation_deg || 0" :min="0" :max="90" :step="1" :def="0" :format="(v) => `${Math.round(v)}°`" @change="(v) => setPos(0, { elevation_deg: v })" />
-            <MiniPot label="Spread" :value="positions[0]?.spread_pct || 0" :min="0" :max="100" :step="1" :def="0" :format="(v) => `${Math.round(v)}%`" @change="(v) => setPos(0, { spread_pct: v })" />
             <MiniPot label="Divergence" :value="positions[0]?.divergence_pct || 0" :min="0" :max="100" :step="1" :def="0" :format="(v) => `${Math.round(v)}%`" @change="(v) => setPos(0, { divergence_pct: v })" />
-            <MiniPot label="LFE" :value="positions[0]?.lfe_db ?? -100" :min="-100" :max="10" :step="0.5" :def="-100" :format="(v) => (v <= -100 ? 'off' : `${v.toFixed(1)} dB`)" @change="(v) => setPos(0, { lfe_db: v })" />
+            <MiniPot label="LFE" :value="positions[0]?.lfe_db ?? -100" :min="-100" :max="10" :step="0.5" :def="-100" :format="(v) => (v <= -100 ? (positions[0]?.lfe_only ? '0.0 dB' : 'off') : `${v.toFixed(1)} dB`)" @change="(v) => setPos(0, { lfe_db: v })" />
+            <label class="check" title="into the LFE only: no main speaker; the LFE at its level (0 dB while off)"
+              ><input type="checkbox" :checked="!!positions[0]?.lfe_only" :aria-label="`${s.name} LFE only`" @change="setPos(0, { lfe_only: $event.target.checked })" /> LFE only</label
+            >
           </div>
         </div>
       </template>
@@ -145,7 +146,9 @@ const padNode = (p) => ({ layout: layout.value, ...DEFAULT, ...p });
             <span v-else class="muted small">1:1</span>
           </div>
           <SurroundPad :node="padNode(c.pos || natural(c.ch))" :size="120" mini @change="(b) => setPos(c.ch, b)" />
-          <MiniPot v-if="height" label="Height" :value="(c.pos || natural(c.ch)).elevation_deg" :min="0" :max="90" :step="1" :def="0" :format="(v) => `${Math.round(v)}°`" @change="(v) => setPos(c.ch, { elevation_deg: v })" />
+          <label class="check small" title="into the LFE only: no main speaker, the LFE at 0 dB"
+            ><input type="checkbox" :checked="!!c.pos?.lfe_only" :aria-label="`${s.name} ${c.label} LFE only`" @change="setPos(c.ch, { lfe_only: $event.target.checked })" /> LFE only</label
+          >
         </div>
       </div>
       <div class="actions">

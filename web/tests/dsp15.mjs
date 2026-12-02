@@ -129,40 +129,37 @@ try {
   await flow.locator('[data-flow-node="eq-1"]').dragTo(flow.locator('[data-gap="2"]'));
   await until("EQ after the compressor", async () => (await strip("dx")).chain.map((n) => n.id).join() === "compressor-1,eq-1");
   await flow.locator('[data-gap="2"] [data-endpoint="send:stream"]').waitFor();
-  // 1.6.0 (C5): the direct out is a block after the fader; dragged to the chain's start.
+  // 1.6.0 (C5): the direct out is a block after the fader; dragged to the chain's start (1.7.0, C4: a tap).
   await flow.getByLabel("Add an endpoint").selectOption("direct-out");
   await until("Dx published", async () => (await api("/api/v1/outputs")).some((o) => o.signal === "dx" && o.kind === "direct-out"));
-  await flow.locator('[data-flow-node="out"]').dragTo(flow.locator('[data-gap="0"]'));
+  await flow.locator('[data-dout="out"]').dragTo(flow.locator('[data-gap="0"]'), { sourcePosition: { x: 8, y: 8 } });
   await until("the direct out first", async () => (await strip("dx")).chain[0]?.id === "out");
   await page.screenshot({ path: `${out}/dsp15-B4-flow.png`, fullPage: true });
   pass("B4: flow view: send dragged after the EQ, the EQ moved behind the compressor (the send with it), direct out added and moved to the chain's start");
 
-  // B5: spread opens: the bubble moves to the centre and grows; at 100 % it covers every speaker (in the
-  // strip's surround dialog since 1.6.0, A6).
+  // B5: spread opens (since 1.7.0, B3, the spread is the dot's distance from the centre: on the circle 0 %,
+  // in the centre 100 %; in the strip's surround dialog since 1.6.0, A6).
   const setPan = (body) => send("PATCH", "/api/v1/strips/vox", { surround: [{ azimuth_deg: 0, spread_pct: 0, divergence_pct: 0, lfe_db: -100, ...body }] });
   await setPan({});
   await page.locator("nav button", { hasText: "Console" }).click();
   await page.getByLabel("Vox surround pan").click();
-  const bubble = page.locator(".modal svg.surroundpad [data-bubble]").first();
-  const geo = async () => ({ cx: Number(await bubble.getAttribute("cx")), cy: Number(await bubble.getAttribute("cy")), r: Number(await bubble.getAttribute("r")) });
+  const dot = page.locator(".modal svg.surroundpad [data-source]").first();
+  const geo = async () => ({ cx: Number(await dot.getAttribute("cx")), cy: Number(await dot.getAttribute("cy")) });
   await setPan({ azimuth_deg: 90, spread_pct: 0 });
-  await until("bubble at the position", async () => (await geo()).cx > 130);
+  await until("dot on the circle", async () => Math.abs((await geo()).cx - 138) < 0.5);
   await setPan({ azimuth_deg: 90, spread_pct: 50 });
-  await until("bubble half way, bigger", async () => {
-    const g = await geo();
-    return g.cx > 100 && g.cx < 115 && g.r > 30;
-  });
-  await bubble.scrollIntoViewIfNeeded();
+  await until("dot half way in", async () => Math.abs((await geo()).cx - 109) < 0.5);
+  await dot.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${out}/dsp15-B5-spread-50.png`, fullPage: true });
   await setPan({ azimuth_deg: 90, spread_pct: 100 });
-  await until("bubble over all speakers", async () => {
+  await until("dot in the centre", async () => {
     const g = await geo();
-    return Math.abs(g.cx - 80) < 0.5 && Math.abs(g.cy - 80) < 0.5 && g.r >= 63;
+    return Math.abs(g.cx - 80) < 0.5 && Math.abs(g.cy - 80) < 0.5;
   });
   await page.screenshot({ path: `${out}/dsp15-B5-spread-100.png`, fullPage: true });
   await page.keyboard.press("Escape");
   await setPan({});
-  pass("B5: spread moves the bubble from the position to the centre and grows it over every speaker");
+  pass("B5: spread moves the dot from the circle to the centre");
 
   // B6: a send from mono Dx into the 5.1.4 bus: its editor has a surround panner; a click pans the send.
   await send("PUT", "/api/v1/sends/dx/s514", {});

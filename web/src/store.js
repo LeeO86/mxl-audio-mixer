@@ -1,7 +1,7 @@
 // Shared UI state: the status, the mix and the meters from the WebSocket /api/v1/events (README "Live
 // updates"), the configuration, and the actions every view uses. Every client sees every change: the
 // mix comes back on the WebSocket after a change from any client.
-import { computed, reactive } from "vue";
+import { computed, reactive, toRaw } from "vue";
 import { api, exchange } from "./api.js";
 import { linkNode, linkSignal, matchNode, pickIds } from "./link.js";
 
@@ -42,9 +42,11 @@ export const live = reactive({
   selected: stored("selected", ""), // the signal the processing view edits
 });
 
-export const strips = computed(() => live.mix?.strips || []);
-export const buses = computed(() => live.mix?.buses || []);
-export const sends = computed(() => live.mix?.sends || []);
+// One empty list for every missing one: a new [] on each push would count as a change and redraw (D3).
+const NONE = Object.freeze([]);
+export const strips = computed(() => live.mix?.strips || NONE);
+export const buses = computed(() => live.mix?.buses || NONE);
+export const sends = computed(() => live.mix?.sends || NONE);
 export const signals = computed(() => [...strips.value, ...buses.value]);
 export const signalOf = (id) => strips.value.find((s) => s.id === id) || buses.value.find((b) => b.id === id) || null;
 export const isBus = (id) => buses.value.some((b) => b.id === id);
@@ -58,6 +60,29 @@ export function select(id) {
   store("selected", id);
   // The processing of a strip outside the multi-selection: that strip alone (B1).
   if (id && !selection.ids.includes(id)) setSelection([id], id);
+  // Following the hardware (D4): this browser's pick is the shared selection too.
+  if (follow.on && (id || null) !== follow.shared) {
+    follow.shared = id || null;
+    act(() => api.put("/api/v1/selection", { signal: id || null }));
+  }
+}
+
+// ---- the shared selection (1.7.0 D4) --------------------------------------------------------
+// One selected strip or bus per mix, for every client and a desk (GET/PUT /api/v1/selection, the
+// "selection" event). With "Web UI follows hardware" (default on) this browser shows it and sends its own
+// picks; off, it keeps its own selection.
+export const follow = reactive({ on: stored("followHardware", "1") === "1", shared: null });
+function showShared(id) {
+  follow.shared = id ?? null;
+  if (!follow.on || (id || "") === live.selected) return;
+  live.selected = id || "";
+  store("selected", live.selected);
+  setSelection(id ? [id] : [], id || "");
+}
+export function setFollow(on) {
+  follow.on = on;
+  store("followHardware", on ? "1" : "0");
+  if (on) showShared(follow.shared);
 }
 
 // ---- the multi-selection (1.6.0 B1) --------------------------------------------------------
@@ -85,7 +110,11 @@ export function pickSignal(id, e = {}) {
   if (r.ids.includes(id)) select(id);
   else if (live.selected === id) select(r.ids[r.ids.length - 1] || "");
 }
-export const clearSelection = () => setSelection(live.selected ? [live.selected] : []);
+/** Nothing selected (D4): also the shared selection while following the hardware. */
+export function clearSelection() {
+  setSelection([], "");
+  select("");
+}
 /** The signals a change of `id` applies to: the selection when `id` is one of several selected, else `id`. */
 export function linkedWith(id) {
   const ids = selection.ids.filter((x) => signalOf(x));
@@ -173,9 +202,10 @@ function deepMerge(a, b) {
 
 // Changes show at once in this client and stay over pushed mixes until one has them, so a toggle
 // pressed twice quickly toggles twice.
+// A copy: pushed mixes are patched in place (D3) and must not change a body still to be sent.
 function assign(target, body) {
   if (!target) return;
-  for (const [k, v] of Object.entries(body)) if (k !== "ramp_ms") target[k] = v;
+  for (const [k, v] of Object.entries(body)) if (k !== "ramp_ms") target[k] = v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
 }
 function local(key, target, body) {
   assign(target(), body);
@@ -274,26 +304,38 @@ export function patchNode(id, node, body) {
 
 // ---- routing from the console (C11) and subgroups (C12) ---------------------------------
 /** Whether signal `a` reaches signal `b` through sends or strips reading it (D1): a send b → a would close a loop. */
-export function reaches(a, b) {
-  const seen = new Set();
-  const todo = [a];
+export const reaches = (a, b) => a === b || !!reachable.value.get(a)?.has(b);
+// Who each signal reaches, worked out once per mix and not per question: every strip's patch list asks
+// for every source (1.7.0 D3).
+const reachable = computed(() => {
+  const mix = live.mix;
   const vouts = live.status?.virtual_outputs || [];
-  const reads = (p, x) =>
-    p && (p.signal === x || ("output" in p && vouts.find((v) => (v.key || String(v.slot)) === p.output)?.source?.signal === x));
-  while (todo.length) {
-    const x = todo.pop();
-    if (x === b) return true;
-    if (seen.has(x)) continue;
-    seen.add(x);
-    for (const s of sends.value) if (s.from === x && !s.block_delay) todo.push(s.to);
-    for (const s of strips.value) if (s.patch?.some((p) => reads(p, x))) todo.push(s.id);
+  const next = new Map(); // signal -> the signals it feeds directly
+  const edge = (from, to) => (next.get(from) || next.set(from, []).get(from)).push(to);
+  for (const s of mix?.sends || []) if (!s.block_delay) edge(s.from, s.to);
+  for (const s of mix?.strips || [])
+    for (const p of s.patch || []) {
+      if (!p) continue;
+      if (p.signal !== undefined) edge(p.signal, s.id);
+      else if ("output" in p) {
+        const src = vouts.find((v) => (v.key || String(v.slot)) === p.output)?.source?.signal;
+        if (src !== undefined) edge(src, s.id);
+      }
+    }
+  const out = new Map();
+  for (const start of next.keys()) {
+    const seen = new Set();
+    const todo = [...next.get(start)];
+    while (todo.length) {
+      const x = todo.pop();
+      if (seen.has(x)) continue;
+      seen.add(x);
+      todo.push(...(next.get(x) || []));
+    }
+    out.set(start, seen);
   }
-  return false;
-}
-/** The buses `from` can get a new send to: not itself, not one it has, none that feeds it. */
-export const sendTargets = (from) => buses.value.filter((b) => b.id !== from && !sendOf(from, b.id) && !reaches(b.id, from));
-/** The strips and buses that can get a new send to bus `to`. */
-export const sendSources = (to) => signals.value.filter((s) => s.id !== to && !sendOf(s.id, to) && !reaches(to, s.id));
+  return out;
+});
 /** A new send at the server's defaults: 0 dB from the source's output (a strip post-pan, a bus post-fader). */
 export const addSend = (from, to) =>
   act(() => api.put(`/api/v1/sends/${encodeURIComponent(from)}/${encodeURIComponent(to)}`, {}), `Send ${signalOf(from)?.name || from} → ${signalOf(to)?.name || to} added at 0 dB.`);
@@ -340,8 +382,8 @@ export const patchMonitor = (id, body) => {
 };
 
 // ---- VCAs and mute groups (§9) ----------------------------------------------------------
-export const vcas = computed(() => live.mix?.vcas || []);
-export const muteGroups = computed(() => live.mix?.mute_groups || []);
+export const vcas = computed(() => live.mix?.vcas || NONE);
+export const muteGroups = computed(() => live.mix?.mute_groups || NONE);
 export const vcaOf = (id) => vcas.value.find((v) => v.id === id) || null;
 export const patchVca = (id, body) => changeLocally(() => vcaOf(id), `/api/v1/vcas/${encodeURIComponent(id)}`, body);
 export const patchMuteGroup = (id, body) =>
@@ -376,8 +418,8 @@ export const groupMuted = (s) => !s.mute_safe && muteGroups.value.some((g) => g.
 export const spill = reactive({ vca: null });
 
 // ---- VAD, auto-mixes and ducks (§8) ------------------------------------------------------
-export const automixes = computed(() => live.mix?.automixes || []);
-export const ducks = computed(() => live.mix?.ducks || []);
+export const automixes = computed(() => live.mix?.automixes || NONE);
+export const ducks = computed(() => live.mix?.ducks || NONE);
 export const automixOf = (id) => automixes.value.find((a) => a.members.some((m) => m.signal === id)) || null;
 export const patchAutomix = (id, body) =>
   changeLocally(() => automixes.value.find((a) => a.id === id), `/api/v1/automixes/${encodeURIComponent(id)}`, body);
@@ -388,7 +430,7 @@ export const patchDuck = (id, body) => {
   for (const k of ["ratio", "channel_depth"]) if (body[k] && d) merged[k] = { ...d[k], ...body[k] };
   changeLocally(() => ducks.value.find((x) => x.id === id), `/api/v1/ducks/${encodeURIComponent(id)}`, merged);
 };
-export const autolevels = computed(() => live.mix?.autolevels || []);
+export const autolevels = computed(() => live.mix?.autolevels || NONE);
 export const putAutolevel = (signal, body) =>
   changeLocally(() => autolevels.value.find((l) => l.signal === signal), `/api/v1/autolevels/${encodeURIComponent(signal)}`, body, "PUT");
 /** Every analysed signal: its own VAD settings, auto-mix members, duck keys, the targets of ratio
@@ -436,13 +478,41 @@ export async function refreshConfig() {
   }
 }
 
+// A pushed mix or status is written into the shown one in place (D3): only the values that changed are
+// set, so a fader move from a desk redraws that fader, not every strip (redrawing everything on each push
+// kept the browser so busy that the pushes queued for 1–2 s). Lists of objects with ids are matched by
+// id; `old` is a raw object. Returns `old` (patched) or, when it cannot be patched, `next`.
+const hasIds = (a) => a.every((x) => x && typeof x === "object" && typeof x.id === "string");
+function merge(old, next) {
+  if (!old || !next || typeof old !== "object" || typeof next !== "object" || Array.isArray(old) !== Array.isArray(next)) return next;
+  const shown = reactive(old);
+  if (Array.isArray(next)) {
+    if (next.length && hasIds(next) && hasIds(old)) {
+      if (next.length !== old.length || next.some((x, i) => x.id !== old[i].id))
+        return next.map((x) => merge(old.find((o) => o.id === x.id), x));
+    } else if (next.length !== old.length) return next;
+    next.forEach((x, i) => {
+      const v = merge(old[i], x);
+      if (v !== old[i]) shown[i] = v;
+    });
+    return old;
+  }
+  for (const k of Object.keys(old)) if (!(k in next)) delete shown[k];
+  for (const [k, x] of Object.entries(next)) {
+    const v = merge(old[k], x);
+    if (v !== old[k]) shown[k] = v;
+  }
+  return old;
+}
+
 function onMessage(m) {
-  if (m.type === "status") live.status = m.status;
+  // A new top object each time (watchers of the whole mix or status see the push), its parts patched.
+  if (m.type === "status") live.status = live.status ? { ...merge(toRaw(live.status), m.status) } : m.status;
   else if (m.type === "mix") {
     // A mix older than the one shown (a push that was overtaken, or this client's own change already
     // taken from its answer) is dropped.
     if (m.revision < live.revision) return;
-    live.mix = m.mix;
+    live.mix = live.mix ? { ...merge(toRaw(live.mix), m.mix) } : m.mix;
     live.revision = m.revision;
     // Ids of deleted signals leave the selection (a new strip may get a freed id).
     const kept = selection.ids.filter((x) => signalOf(x));
@@ -459,7 +529,8 @@ function onMessage(m) {
     live.autoDb = m.auto_db || {};
     live.autolevels = m.autolevels || {};
     live.duckControl = m.ducks || {};
-  } else if (m.type === "analysis") live.analysis = m;
+  } else if (m.type === "selection") showShared(m.signal);
+  else if (m.type === "analysis") live.analysis = m;
 }
 
 function connect() {

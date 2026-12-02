@@ -148,8 +148,9 @@ try {
     const s = (await strip16("a16-m")).surround?.[0];
     return s && s.azimuth_deg > 80 && s.azimuth_deg < 100;
   });
-  await sd.getByRole("slider", { name: "Spread" }).fill("40");
-  await until("spread 40", async () => (await strip16("a16-m")).surround[0].spread_pct === 40);
+  // The spread is the distance from the centre (1.7.0 B3): half way to the circle is about 50 %.
+  await pad.click({ position: { x: box.width * (0.5 + (0.5 * 58) / 160), y: box.height * 0.5 } });
+  await until("spread about 50", async () => Math.abs((await strip16("a16-m")).surround[0].spread_pct - 50) <= 3);
   // A block-delay send into a surround bus is not panned, and the dialog says so.
   await sd.locator("[data-unpanned]", { hasText: "Sur16b (block delay" }).waitFor();
   await sd.screenshot({ path: `${out}/strip16-A6-surround.png` });

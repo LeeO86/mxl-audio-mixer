@@ -258,6 +258,9 @@ async function remove() {
   dialog.value = "";
 }
 
+// The mic preamp (D6): the whole object is sent, so a change keeps the other value.
+const preamp = computed(() => ({ gain_db: 0, phantom: false, ...s.value.preamp }));
+const setPreamp = (change) => patchSignal(s.value.id, { preamp: { ...preamp.value, ...change } });
 const labels = computed(() => channelLabels(s.value.format));
 const chLabel = (ch) => labels.value[ch] || String(ch + 1);
 
@@ -304,7 +307,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l9 7-9 7z" /></svg>
         </button>
         <span class="fmt"
-          >{{ s.format }}<span v-if="bus && s.subgroup" class="sub" title="subgroup: its sends are post-fader at 0 dB"> SUB</span><span v-if="bus && s.minus" class="minus" :title="`mix-minus: ${busName(s.minus.of)} without ${s.minus.without.map((w) => signalOf(w)?.name || w).join(', ')}`"> −{{ busName(s.minus.of) }}</span><span v-if="s.recall_safe" class="safe" title="recall-safe"> S</span
+          >{{ s.format }}<span v-if="bus && s.type && s.type !== 'main' && !(s.type === 'minus' && s.minus)" class="sub" :title="s.type === 'subgroup' ? 'subgroup: its sends are post-fader at 0 dB' : `type: ${s.type}`"> {{ { subgroup: "SUB", aux: "AUX", matrix: "MTX", minus: "N-1" }[s.type] }}</span><span v-if="bus && s.minus" class="minus" :title="`mix-minus: ${busName(s.minus.of)} without ${s.minus.without.map((w) => signalOf(w)?.name || w).join(', ')}`"> −{{ busName(s.minus.of) }}</span><span v-if="s.recall_safe" class="safe" title="recall-safe"> S</span
           ><span v-if="tally?.afv" class="afv" :class="{ open: tally.afv_open }" :title="`audio follows video: tally ${tally.index}, ${tally.afv_open ? 'open' : 'closed'}`"> AFV</span
           ><span v-if="vad" class="vad" :class="{ on: vad.active }" :title="`voice activity: ${vad.active ? 'speech' : 'no speech'}, probability ${vad.probability.toFixed(2)}`" :data-vad="vad.active ? 'speech' : 'quiet'"> ●</span></span
         >
@@ -330,9 +333,12 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
     <StripPatch v-if="!bus" :signal="s" />
 
     <template v-if="!bus">
+      <!-- The mic preamp (D6): stored only, for stageboxes later; Trim is the strip's own gain. -->
+      <MiniPot label="Mic" :value="preamp.gain_db" :min="0" :max="70" :step="1" :format="(v) => `${Math.round(v)}`" title="mic preamp gain (stored only: not applied by the mixer)" @change="(v) => setPreamp({ gain_db: Math.round(v) })" />
       <MiniPot label="Trim" :value="s.trim_db" :min="-42" :max="42" :step="0.5" :format="(v) => fmtSigned(v)" @change="(v) => patchSignal(s.id, { trim_db: v })" />
       <MiniPot v-if="s.format === 'stereo'" label="Width" :value="s.width" :min="0" :max="2" :step="0.01" :def="1" :format="(v) => `${Math.round(v * 100)}%`" @change="(v) => patchSignal(s.id, { width: v })" />
       <div class="polarity">
+        <button class="btn small phantom" :class="{ on: preamp.phantom }" :aria-pressed="preamp.phantom" :aria-label="`${s.name} +48V`" title="+48 V phantom power (stored only: not sent to a device yet)" @click="setPreamp({ phantom: !preamp.phantom })">+48V</button>
         <button
           v-if="s.polarity.length === 1"
           class="btn small"

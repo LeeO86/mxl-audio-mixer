@@ -3,10 +3,8 @@
 // index and audio-follows-video (open while the index is on air, at its depth otherwise, with fade times).
 import { computed, ref, watch } from "vue";
 import Pot from "./Pot.vue";
-import DownmixEdit from "./DownmixEdit.vue";
-import ConfirmButton from "./ConfirmButton.vue";
+import DownmixPick from "./DownmixPick.vue";
 import ColourPick from "./ColourPick.vue";
-import { DEFAULT_DOWNMIX } from "../nodes.js";
 import { dbValue } from "../api.js";
 import { buses, isBus, live, patchSignal, signalOf, signals, tallyOf } from "../store.js";
 
@@ -23,6 +21,14 @@ watch(
   { immediate: true },
 );
 const set = (body) => patchSignal(s.value.id, body);
+// The bus types (D1, 1.7.0): labels; only a subgroup changes its sends (post-fader at 0 dB).
+const BUS_TYPES = [
+  ["main", "Main"],
+  ["subgroup", "Subgroup"],
+  ["aux", "Aux"],
+  ["matrix", "Matrix"],
+  ["minus", "Mix-minus"],
+];
 // A bus as a mix-minus (§5): every send into `of` except those from `without`.
 const otherBuses = computed(() => buses.value.filter((b) => b.id !== s.value.id));
 const setMinus = (of) => set({ minus: of ? { of, without: s.value.minus?.without || [] } : null });
@@ -34,11 +40,6 @@ const minusSources = computed(() => {
   const of = s.value.minus?.of;
   return of ? (live.mix?.sends || []).filter((x) => x.to === of).map((x) => x.from) : [];
 });
-// A bus's own down-mix of everything arriving from a wider format (D2); off: the mix's.
-const globalDownmix = computed(() => live.mix?.settings?.downmix || DEFAULT_DOWNMIX);
-const setOwnDownmix = (on) => set({ downmix: on ? { ...globalDownmix.value } : null });
-// The mix's named down-mix settings (C8): the bus can take one of them.
-const downmixSets = computed(() => live.mix?.settings?.downmixes || []);
 function saveName() {
   if (name.value.trim() && name.value !== s.value.name) set({ name: name.value.trim() });
 }
@@ -74,6 +75,12 @@ const depth = computed(() => {
         <label class="check" title="mute groups never mute it (isolate)"><input type="checkbox" :checked="s.mute_safe" @change="set({ mute_safe: $event.target.checked })" /> Mute-safe</label>
         <label class="check"><input type="checkbox" :checked="s.loudness" @change="set({ loudness: $event.target.checked })" /> Measure loudness</label>
       </div>
+      <div v-if="bus">
+        <label>Type</label>
+        <select :value="s.type || 'main'" aria-label="Bus type" title="a label for the operator and a desk; a subgroup takes its sends post-fader at 0 dB" @change="set({ type: $event.target.value })">
+          <option v-for="[v, l] in BUS_TYPES" :key="v" :value="v">{{ l }}</option>
+        </select>
+      </div>
       <div v-if="bus" class="minusedit">
         <label>Mix-minus of</label>
         <select :value="s.minus?.of || ''" aria-label="Mix-minus of" @change="setMinus($event.target.value)">
@@ -87,20 +94,8 @@ const depth = computed(() => {
       </div>
       <div v-if="bus" class="downmixedit">
         <label>Down-mix of what arrives here</label>
-        <select v-if="downmixSets.length" :value="s.downmix_set || ''" aria-label="Bus down-mix setting" @change="set({ downmix_set: $event.target.value || null })">
-          <option value="">{{ s.downmix ? "Its own levels (below)" : "The mix's" }}</option>
-          <option v-for="d in downmixSets" :key="d.id" :value="d.id">{{ d.name }}</option>
-        </select>
-        <template v-if="s.downmix_set"></template>
-        <template v-else-if="s.downmix">
-          <DownmixEdit :value="s.downmix" label="Bus down-mix" @change="(d) => set({ downmix: d })" />
-          <ConfirmButton small label="Use the mix's down-mix" aria-label="Use the mix's down-mix" @confirm="setOwnDownmix(false)" />
-          <p class="note">Going back to the mix's fades the affected sends out and in: a brief dip.</p>
-        </template>
-        <template v-else>
-          <p class="note">The mix's down-mix (Settings).</p>
-          <button class="btn small secondary" aria-label="Own down-mix" @click="setOwnDownmix(true)">Own down-mix</button>
-        </template>
+        <DownmixPick :value="s.downmix_set" label="Bus down-mix preset" @change="(v) => set({ downmix_set: v })" />
+        <p class="note">Everything wider arriving here is down-mixed with this preset (Settings).</p>
       </div>
       <template v-if="!bus">
         <div>

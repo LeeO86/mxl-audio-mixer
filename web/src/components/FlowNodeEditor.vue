@@ -4,11 +4,15 @@
 // sender come from GET /api/v1/status (outputs). The insert's return is an input of the mixer: pick the
 // input and, if wanted, the MXL flow it reads (the same route the Graph tab sets). Meters out and in,
 // the levels (the generic fields of the node), and the measured round trip (no delay compensation).
+// 1.7.0: the automixer block assigns its strip to an automix and shows its gain reduction (C1); a direct
+// out's layout is the strip's or narrower (C3: down-mixed with the mix's default preset or another one),
+// and it can read before the trim (C5).
 import { computed, ref } from "vue";
 import Meter from "./Meter.vue";
-import { FORMATS, outputKey } from "../nodes.js";
-import { api } from "../api.js";
-import { act, inputName, live, patchNode, signalOf } from "../store.js";
+import DownmixPick from "./DownmixPick.vue";
+import { FORMATS, channelsOf, downmixApplies, outputKey } from "../nodes.js";
+import { api, fmtSigned } from "../api.js";
+import { act, autoGain, automixOf, automixes, inputName, isBus, live, patchAutomix, patchNode, signalOf } from "../store.js";
 
 const props = defineProps({
   signal: { type: String, required: true },
@@ -33,6 +37,28 @@ function copyFlow() {
   copied.value = true;
   setTimeout(() => (copied.value = false), 1200);
 }
+
+// C1: the automix this strip is in (one at most), and the gain the automixer takes off.
+const automix = computed(() => automixOf(props.signal)?.id || "");
+function assign(id) {
+  for (const a of automixes.value) {
+    const kept = a.members.filter((m) => m.signal !== props.signal);
+    const mine = a.members.find((m) => m.signal === props.signal) || { signal: props.signal, weight_db: 0, bypass: false };
+    if (a.id === id) patchAutomix(a.id, { members: [...kept, mine] });
+    else if (kept.length !== a.members.length) patchAutomix(a.id, { members: kept });
+  }
+}
+const reduction = computed(() => {
+  const g = autoGain(props.signal);
+  if (g === undefined) return null;
+  return Number.isFinite(g) ? Math.max(0, -g) : Infinity;
+});
+
+// C3: the layouts a direct out can have (not wider than the strip; one kept from an older show stays
+// listed), and the down-mix presets for a narrower one.
+const layouts = computed(() => FORMATS.filter((f) => channelsOf(f) <= channelsOf(sig.value?.format) && f !== sig.value?.format));
+const wider = computed(() => props.node.format && channelsOf(props.node.format) > channelsOf(sig.value?.format));
+const folds = computed(() => !!props.node.format && downmixApplies(sig.value?.format, props.node.format));
 
 // The return's flow: the MXL flows of the domains (as in the Graph tab), routed to the return input.
 const flows = ref([]);
@@ -71,8 +97,39 @@ async function route(v) {
           <label>Layout of the flow</label>
           <select :value="node.format || ''" aria-label="Direct out layout" @change="set({ format: $event.target.value || null })">
             <option value="">The strip's ({{ sig?.format }})</option>
-            <option v-for="f in FORMATS" :key="f" :value="f">{{ f }}</option>
+            <option v-for="f in layouts" :key="f" :value="f">{{ f }} (down-mixed)</option>
+            <option v-if="wider" :value="node.format">{{ node.format }} (wider than the strip: kept from an older show)</option>
           </select>
+          <p v-if="wider" class="note warn">A direct out is not wider than its strip: pick the strip's layout or a narrower one.</p>
+        </div>
+        <div v-if="folds && !wider">
+          <label>Down-mix preset</label>
+          <DownmixPick :value="node.downmix_set" label="Direct out down-mix preset" @change="(v) => set({ downmix_set: v })" />
+        </div>
+        <div>
+          <label class="check"><input type="checkbox" :checked="!!node.pre_trim" aria-label="Direct out before the trim" @change="set({ pre_trim: $event.target.checked })" /> Before the trim (the patched input)</label>
+          <p class="note">{{ node.pre_trim ? "Reads the strip's input before its trim and polarity." : "Reads the flow where the block sits (see the signal flow below)." }} Units on its own path: drop them into its row in the signal flow.</p>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="node.type === 'auto'">
+      <div class="params">
+        <div v-if="!isBus(signal)">
+          <label>Automix</label>
+          <select :value="automix" aria-label="Automixer assignment" @change="assign($event.target.value)">
+            <option value="">— none</option>
+            <option v-for="a in automixes" :key="a.id" :value="a.id">{{ a.name }}</option>
+          </select>
+          <p v-if="!automixes.length" class="note">No automix yet: add one on the Auto page.</p>
+        </div>
+        <div>
+          <label>Gain reduction</label>
+          <div class="row tight autogr">
+            <span class="grbar"><span class="gr"><span :style="{ width: `${reduction === null ? 0 : Math.min(100, (reduction / 20) * 100)}%` }"></span></span></span>
+            <span class="num" data-auto-reduction>{{ reduction === null ? "—" : Number.isFinite(reduction) ? `${fmtSigned(-reduction)} dB` : "−∞ dB" }}</span>
+          </div>
+          <p class="note">The gain the automixer and ducking take off here; the voice detection reads at the block's input.</p>
         </div>
       </div>
     </template>
