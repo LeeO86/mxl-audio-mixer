@@ -149,12 +149,14 @@ try {
   await flow.screenshot({ path: `${out}/dsp16-C7-flow.png` });
   pass("C7: the send's tap set in the flow (after the fader, before the post-fader EQ and the automixer)");
 
-  // C8: the down-mix matrix in Settings: from the widest format (7.1.4), a cell edited and applied.
+  // C8: the down-mix matrix in Settings: from the widest format (7.1.4), a cell edited and applied (1.7.0:
+  // a preset, made the default with its radio button).
   await page.goto(`${base}/#settings`);
   const matrix = page.locator("[data-downmix-matrix]");
-  await page.getByRole("button", { name: "+ Down-mix setting" }).click();
-  const set = await until("a new setting", async () => (await api("/api/v1/mix/settings")).downmixes?.find((d) => d.id !== "reference"));
-  await page.getByLabel("Down-mix setting").selectOption(set.id);
+  const known = (await api("/api/v1/mix/settings")).downmixes.map((d) => d.id);
+  await page.getByRole("button", { name: "+ Preset" }).click();
+  const set = await until("a new preset", async () => (await api("/api/v1/mix/settings")).downmixes?.find((d) => !known.includes(d.id)));
+  await page.getByLabel("Down-mix preset").selectOption(set.id);
   await until("from 7.1.4", async () => (await page.getByLabel("Down-mix from").inputValue()) === "7.1.4");
   await page.getByLabel("Down-mix into").selectOption("stereo");
   await matrix.waitFor();
@@ -168,12 +170,12 @@ try {
     const d = (await api("/api/v1/mix/settings")).downmixes.find((x) => x.id === set.id);
     return d.matrices?.[0]?.from === "7.1.4" && d.matrices[0].to === "stereo" && Math.abs(d.matrices[0].gains_db[0][2] + 6) < 1e-9;
   });
-  await page.getByLabel("Mix down-mix").selectOption(set.id);
+  await page.getByLabel(`${set.name} is the default`).check();
   await until("the mix uses it", async () => (await api("/api/v1/mix/settings")).downmix_set === set.id);
   await page.locator(".downmixsets").screenshot({ path: `${out}/dsp16-C8-matrix.png` });
-  await page.getByLabel("Mix down-mix").selectOption("reference");
+  await page.getByLabel("Reference is the default").check();
   await until("back to the reference", async () => (await api("/api/v1/mix/settings")).downmix_set === "reference");
-  pass("C8: a down-mix setting from downmix.json, its 7.1.4 → stereo matrix edited (C into L −6 dB), used by the mix");
+  pass("C8: a down-mix preset from the reference rules, its 7.1.4 → stereo matrix edited (C into L −6 dB), made the default");
 
   if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
 } finally {

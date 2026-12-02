@@ -15,9 +15,13 @@
 //!   be repaired, the whole mix would go to `mix.json.bad`), and the strip's
 //!   exact patch in `patch_exact` beside it.
 //!
+//! - a chain with nodes on a direct out's path (C4, 1.7.0) without them (1.5.1
+//!   would run them in the flow), the whole chain in `chain_exact` beside it; a
+//!   direct out `out` before the trim (C5) as the 1.5 output at `input`.
+//!
 //! [`restore`] undoes that on the JSON before it is parsed (load, history,
-//! import): `tap_exact` back into `tap`, `patch_exact` back into `patch`, the
-//! legacy entries of `out` dropped.
+//! import): `chain_exact` back into `chain`, `tap_exact` back into `tap`,
+//! `patch_exact` back into `patch`, the legacy entries of `out` dropped.
 //! In 1.5.1 a tap after the fader or a new node is approximate (the nodes after
 //! the fader run before it there); the other direct outs and insert sends are
 //! not published there.
@@ -31,13 +35,20 @@ use super::model::{Mix, Tap};
 pub const TAP_EXACT: &str = "tap_exact";
 /// The field beside a strip's `patch` with its exact entries (D1).
 pub const PATCH_EXACT: &str = "patch_exact";
+/// The field beside a chain with nodes on a direct out's path (C4, 1.7.0):
+/// the whole chain.
+pub const CHAIN_EXACT: &str = "chain_exact";
+/// The field beside a layout page's `signals` with its empty places (D5, 1.7.0).
+pub const SIGNALS_EXACT: &str = "signals_exact";
 
-/// A node 1.5.1 knows.
+/// A node 1.5.1 knows (in the flow: a node on a direct out's path is not
+/// written into 1.5.1's chain).
 fn known(p: &Proc) -> bool {
-    !matches!(
-        p.kind,
-        ProcKind::Fader {} | ProcKind::DirectOut { .. } | ProcKind::Insert { .. }
-    )
+    p.branch.is_none()
+        && !matches!(
+            p.kind,
+            ProcKind::Fader {} | ProcKind::DirectOut { .. } | ProcKind::Insert { .. }
+        )
 }
 
 /// The 1.5.1 tap nearest to the point before `chain[pos]` (`pos == len`: the
@@ -120,6 +131,22 @@ fn array<'a>(v: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut Value>
         .flatten()
 }
 
+/// Every object with a chain (JSON): the strips, buses and the signals of the
+/// snapshots in `v`.
+fn parents(v: &mut Value, mut each: impl FnMut(&mut Value)) {
+    for kind in ["strips", "buses"] {
+        for s in array(v, kind) {
+            each(s);
+        }
+    }
+    for snap in array(v, "snapshots") {
+        let states = snap.get_mut("signals").and_then(Value::as_object_mut);
+        for (_, state) in states.into_iter().flatten() {
+            each(state);
+        }
+    }
+}
+
 /// Every chain (JSON) of the strips, buses and snapshots in `v`.
 fn chains(v: &mut Value, mut each: impl FnMut(&mut Value)) {
     for kind in ["strips", "buses"] {
@@ -157,6 +184,21 @@ pub fn for_saving(mix: &Mix) -> Value {
         }
     }
     chains(&mut v, |c| rewrite_keys(mix, c));
+    // Nodes on a direct out's path (C4, 1.7.0): 1.5.1 would run them in the
+    // flow; the whole chain stays beside it.
+    parents(&mut v, |obj| {
+        let has = |c: &Value| {
+            c.as_array()
+                .is_some_and(|c| c.iter().any(|p| p.get("branch").is_some()))
+        };
+        if !obj.get("chain").is_some_and(has) {
+            return;
+        }
+        obj[CHAIN_EXACT] = obj["chain"].clone();
+        if let Some(c) = obj["chain"].as_array_mut() {
+            c.retain(|p| p.get("branch").is_none());
+        }
+    });
     // Channels that read the mix (D1): silent in 1.5.1, exact beside.
     for (k, s) in mix.strips.iter().enumerate() {
         use super::model::Patch;
@@ -172,6 +214,18 @@ pub fn for_saving(mix: &Mix) -> Value {
             }
         }
     }
+    // Empty places in a bank (D5): older versions read no `null` there; the
+    // bank without them, exact beside.
+    for (l, layout) in mix.layouts.iter().enumerate() {
+        for (k, p) in layout.pages.iter().enumerate() {
+            if p.signals.iter().all(Option::is_some) {
+                continue;
+            }
+            let page = &mut v["layouts"][l]["pages"][k];
+            page[SIGNALS_EXACT] = page["signals"].take();
+            page["signals"] = serde_json::json!(p.signals.iter().flatten().collect::<Vec<_>>());
+        }
+    }
     // The direct out `out` as the strip's published output of 1.5.
     for s in &mix.strips {
         let Some((
@@ -179,6 +233,8 @@ pub fn for_saving(mix: &Mix) -> Value {
             ProcKind::DirectOut {
                 format,
                 commit_samples,
+                pre_trim,
+                ..
             },
         )) = s
             .chain
@@ -189,7 +245,11 @@ pub fn for_saving(mix: &Mix) -> Value {
         else {
             continue;
         };
-        let tap = legacy_at(&s.chain, i);
+        let tap = if *pre_trim {
+            Tap::Input
+        } else {
+            legacy_at(&s.chain, i)
+        };
         let mut o =
             serde_json::json!({"signal": s.id, "format": format, "commit_samples": commit_samples});
         if tap != Tap::PostFader {
@@ -217,6 +277,18 @@ pub fn restore(v: &mut Value) {
     for s in array(v, "strips") {
         if let Some(exact) = s.as_object_mut().and_then(|o| o.remove(PATCH_EXACT)) {
             s["patch"] = exact;
+        }
+    }
+    parents(v, |obj| {
+        if let Some(exact) = obj.as_object_mut().and_then(|o| o.remove(CHAIN_EXACT)) {
+            obj["chain"] = exact;
+        }
+    });
+    for l in array(v, "layouts") {
+        for p in array(l, "pages") {
+            if let Some(exact) = p.as_object_mut().and_then(|o| o.remove(SIGNALS_EXACT)) {
+                p["signals"] = exact;
+            }
         }
     }
     for s in array(v, "sends") {
@@ -302,7 +374,10 @@ mod tests {
                  "trim_db": 0.0, "polarity": [false, false], "fader_db": 0.0, "mute": false, "pan": 0.0, "width": 1.0,
                  "surround": [{"azimuth_deg": 30.0, "spread_pct": 10.0}],
                  "members": [{"fader_db": -3.0}, {"mute": true}], "unlinked": true,
-                 "chain": [{"id": "out", "type": "direct-out"}]},
+                 // 1.7: a direct out before the trim, mono with a preset, an EQ on its path, the meter tap.
+                 "meter_tap": "pre-fader",
+                 "chain": [{"id": "out", "type": "direct-out", "pre_trim": true, "format": "mono", "downmix_set": "reference"},
+                           {"id": "eq-9", "type": "eq", "branch": "out", "bands": [{"type": "bell", "freq_hz": 500.0, "q": 1.0, "gain_db": 2.0}]}]},
                 // D1: channels that read the mix (a bus, a virtual output, a tap).
                 {"id": "back", "name": "back", "format": "stereo",
                  "patch": [{"signal": "main", "channel": 1}, {"output": "1", "channel": 1}],
@@ -421,6 +496,26 @@ mod tests {
         assert_eq!(back, m);
         // An export imported (strict parse after restore) is the same.
         let mut v = for_saving(&m);
+        restore(&mut v);
+        assert_eq!(serde_json::from_value::<Mix>(v).unwrap(), m);
+    }
+
+    /// D5: a bank with empty places is written without them (older versions
+    /// read no `null` there) and exact beside; read back the same.
+    #[test]
+    fn empty_bank_places_go_beside() {
+        let mut m = show();
+        m.layouts = serde_json::from_value(json!([{"name": "L", "pages": [
+            {"name": "P", "signals": ["back", null, ":blank", "mixed"]},
+            {"name": "Q", "signals": ["back"]}
+        ]}]))
+        .unwrap();
+        assert_eq!(m.layouts[0].pages[0].signals[2], None, "':blank' is empty");
+        let mut v = for_saving(&m);
+        let page = &v["layouts"][0]["pages"][0];
+        assert_eq!(page["signals"], json!(["back", "mixed"]));
+        assert_eq!(page[SIGNALS_EXACT], json!(["back", null, null, "mixed"]));
+        assert!(v["layouts"][0]["pages"][1].get(SIGNALS_EXACT).is_none());
         restore(&mut v);
         assert_eq!(serde_json::from_value::<Mix>(v).unwrap(), m);
     }

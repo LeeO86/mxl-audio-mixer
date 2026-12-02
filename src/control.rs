@@ -144,8 +144,12 @@ pub struct Control {
     pub auto: crate::auto::Auto,
     /// Logic graphs (§11).
     pub logic: crate::logic::Logic,
-    /// Logic actions and log lines for the events socket (JSON text).
+    /// Logic actions and log lines for the events socket (JSON text); also
+    /// the selection events (D4).
     pub logic_events: tokio::sync::broadcast::Sender<String>,
+    /// The shared selection (D4, 1.7.0): the strip or bus selected for every
+    /// client and a desk, or none. Not saved.
+    pub selection: Option<String>,
     /// Remote-link peers that are up, for the logic `link` block.
     pub link_up: std::collections::BTreeSet<String>,
     /// Loudness of the signals logic graphs read, refreshed at the meter rate.
@@ -216,6 +220,7 @@ impl Control {
             auto: crate::auto::Auto::new(),
             logic: crate::logic::Logic::default(),
             logic_events: tokio::sync::broadcast::channel(256).0,
+            selection: None,
             link_up: std::collections::BTreeSet::new(),
             logic_loudness: BTreeMap::new(),
             tsl_out: None,
@@ -1199,11 +1204,18 @@ impl Control {
         if self.link.refuses() {
             return Err("the master is disconnected and local takeover is denied".into());
         }
-        // Whatever wrote the sends (API, recall, import, the link), a subgroup's
-        // keep what is heard (C12, D186).
+        // Every bus with its type (D1), then: whatever wrote the sends (API,
+        // recall, import, the link), a subgroup's keep what is heard (C12, D186).
+        next.settle_bus_types();
         next.lock_subgroup_sends();
         // Pre-1.6 direct outs become blocks of the strip's flow (C5).
         next.lift_direct_outs();
+        // Every down-mix a named preset (C8, 1.7.0), sounding as before.
+        if crate::mix::downmix::to_presets(&mut next) {
+            tracing::info!("down-mix levels of an older show made presets (C8)");
+        }
+        // A meter whose point is gone reads at its default point (C7).
+        next.fit_meter_taps();
         next.validate_except_logic(self.input_count, self.block)?;
         // An input routed to an own output flow must not come to carry itself (D1).
         for (i, route) in self.inputs.routes().iter().enumerate() {
@@ -1396,10 +1408,38 @@ impl Control {
         Ok(errors)
     }
 
+    /// Select `signal` (a strip or bus) or nothing for everyone (D4); a
+    /// change goes to every events socket.
+    pub fn select(&mut self, signal: Option<String>) -> Result<(), String> {
+        if let Some(id) = &signal {
+            if self.mix.kind(id).is_none() {
+                return Err(format!("signal {id} does not exist"));
+            }
+        }
+        if self.selection != signal {
+            self.selection = signal;
+            let _ = self.logic_events.send(self.selection_event().to_string());
+        }
+        Ok(())
+    }
+
+    /// The selection event of the events socket (D4).
+    pub fn selection_event(&self) -> serde_json::Value {
+        serde_json::json!({"type": "selection", "signal": self.selection})
+    }
+
     /// A change of the mix: clients reload it; `mix.json` follows within
     /// [`SAVE_DELAY`] (D168).
     fn changed(&mut self) {
         self.revision += 1;
+        // A deleted signal is no longer selected (D4).
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|id| self.mix.kind(id).is_none())
+        {
+            let _ = self.select(None);
+        }
         self.history.changed(&self.mix);
         self.mix_save.changed(Instant::now(), SAVE_DELAY);
     }

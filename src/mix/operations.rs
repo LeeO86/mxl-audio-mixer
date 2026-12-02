@@ -268,7 +268,17 @@ fn replace_refs(mix: &mut Mix, old: &[String], new: &[String]) {
         }
     };
     for p in mix.layouts.iter_mut().flat_map(|l| l.pages.iter_mut()) {
-        swap(&mut p.signals);
+        // Empty places (D5) stay where they are.
+        let mut ids: Vec<String> = p.signals.iter().flatten().cloned().collect();
+        swap(&mut ids);
+        let mut ids = ids.into_iter();
+        let mut next: Vec<Option<String>> = p
+            .signals
+            .iter()
+            .map(|s| s.as_ref().and_then(|_| ids.next()))
+            .collect();
+        next.extend(ids.map(Some));
+        p.signals = next;
     }
     for v in &mut mix.vcas {
         swap(&mut v.members);

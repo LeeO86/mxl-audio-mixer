@@ -17,11 +17,11 @@ import { VueFlow, useVueFlow } from "@vue-flow/core";
 import "@vue-flow/core/dist/style.css";
 import GraphNode from "./GraphNode.vue";
 import Pot from "./Pot.vue";
-import DownmixEdit from "./DownmixEdit.vue";
+import DownmixPick from "./DownmixPick.vue";
 import SurroundPad from "./SurroundPad.vue";
 import StripPatch from "./StripPatch.vue";
 import { DEFAULT_SEND_PAN, sendPanBed } from "../sendpan.js";
-import { DEFAULT_DOWNMIX, FORMATS, channelsOf, tapLabel } from "../nodes.js";
+import { FORMATS, channelsOf, tapLabel } from "../nodes.js";
 import { loadTaps, tapOptions } from "../taps.js";
 import { api, dbValue, fmtDb } from "../api.js";
 import { act, buses, inputName, isBus, isSubgroup, live, patchSend, patchSignal, select, sendOf, signalOf, store, stored, strips } from "../store.js";
@@ -269,8 +269,6 @@ const setPan = (change) => put({ pan: { ...DEFAULT_SEND_PAN, ...(current.value?.
 const sendPan = computed(() => !!panBed.value);
 const stripPan = computed(() => !sendPan.value && fromSig.value && !isBus(fromSig.value.id) && ["mono", "stereo"].includes(fromSig.value.format) && current.value.tap === "post-pan");
 const folds = computed(() => fromSig.value && toBus.value && channelsOf(fromSig.value.format) > channelsOf(toBus.value.format));
-const mixDownmix = computed(() => live.mix?.settings?.downmix || DEFAULT_DOWNMIX);
-const setBusDownmix = (d) => patchSignal(toBus.value.id, { downmix: d });
 
 // ---- a strip's input sets (B5) ----
 const editedStrip = computed(() => strips.value.find((s) => s.id === stripEdit.value) || null);
@@ -375,14 +373,8 @@ function setVoutInputFormat(f) {
       </div>
       <div v-if="folds && toBus" class="downmixedit" data-send-downmix>
         <label>{{ fromSig.format }} → {{ toBus.format }}: down-mix into {{ toBus.name }}</label>
-        <template v-if="toBus.downmix">
-          <DownmixEdit :value="toBus.downmix" label="Bus down-mix" @change="setBusDownmix" />
-          <button class="btn small secondary" @click="setBusDownmix(null)">Use the mix's down-mix</button>
-        </template>
-        <template v-else>
-          <p class="note">The mix's down-mix (Settings); an own one applies to everything wider arriving at {{ toBus.name }}.</p>
-          <button class="btn small secondary" @click="setBusDownmix({ ...mixDownmix })">Own down-mix</button>
-        </template>
+        <DownmixPick :value="toBus.downmix_set" label="Bus down-mix preset" @change="(v) => patchSignal(toBus.id, { downmix_set: v })" />
+        <p class="note">The preset applies to everything wider arriving at {{ toBus.name }} (presets: Settings).</p>
       </div>
       <div class="row">
         <button class="btn small" :class="current.mute ? 'danger' : 'secondary'" :aria-pressed="current.mute" @click="put({ mute: !current.mute })">Mute</button>

@@ -112,8 +112,9 @@ pass "a VCA in a layout page"
 
 api DELETE /api/v1/strips/vox >/dev/null
 [[ "$(json "$WEB/api/v1/vcas/band" "d['members']")" == "['gtr']" ]] || fail "a deleted strip stays a member"
-[[ "$(json "$WEB/api/v1/layouts" "d[0]['pages'][0]['signals']")" == "['gtr', 'band']" ]] || fail "a deleted strip stays in its layout page"
-pass "a deleted strip leaves its VCAs and its layout pages"
+# Its place stays, empty (1.7.0 D5): the others do not move.
+[[ "$(json "$WEB/api/v1/layouts" "d[0]['pages'][0]['signals']")" == "[None, 'gtr', 'band']" ]] || fail "a deleted strip stays in its layout page"
+pass "a deleted strip leaves its VCAs; its place in a layout page stays, empty"
 
 rc=0
 stop_mixer || rc=$?
