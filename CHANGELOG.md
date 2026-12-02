@@ -39,7 +39,7 @@
 - D5: empty places in a view's bank (`null`, or a text starting with ":") stay gaps on the console; a deleted signal leaves an empty place; "Empty" in the view editor, a new bank starts as empty places; saved for older versions without them (`signals_exact` beside).
 - D6: strips have `preamp` (`gain_db` 0–70, `phantom`): stored only (not applied, sent nowhere; later stageboxes via OSC / IS-12), in snapshots (trim class) and events; Mic and a lit +48V button on the input strip.
 - Follow-ups (owner's answers): a `subgroup` bus is a label like the other bus types: its sends are taken as stored, no longer locked post-fader at 0 dB (1.6 stored the locked values, so older shows sound the same; the "Subgroup…" dialog says so; the routing and graph send editors offer level and tap for every bus; a rollback to 1.6 locks them again).
-- Follow-ups: a strip made since 1.7.0 has its default auto gain (automix, ducking, auto-level without an `auto` node) after the fader (`auto_after_fader`, set at creation, written only when true); older strips keep it before the fader; its level is still measured before the fader, so the sharing does not follow the fader; the flow and chain views draw the automixer there.
+- Follow-ups: a strip made since 1.7.0 has its default auto gain (automix, ducking, auto-level without an `auto` node) after the fader (`auto_after_fader`, set at creation, written only when true); older strips keep it before the fader; the voice detection and the automix level read at the same place (after the fader: a closed fader has no voice); the flow and chain views draw the automixer there.
 - Follow-ups: a small green dot in the console toolbar shows a connected MIDI controller; a click opens "MIDI devices…".
 
 ## 1.6.0 (2026-11-06)

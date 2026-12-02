@@ -94,7 +94,8 @@ probe 1 1:1:1 2:2:1
 [[ "$(swaps)" == "$SWAPS" ]] || fail "auto-mix settings swapped the plan ($SWAPS → $(swaps))"
 pass "disabled: both at 0 dB; no plan swap for weights, bypass, mutes or enabling"
 # A strip made since 1.7.0 has its auto gain after the fader (D327): a pre-fader aux does not carry it,
-# the programme has fader and auto gain. (An older strip keeps it before the fader: a unit test.)
+# the programme has fader and auto gain. The automix level reads there too: t1 at −6 dB counts a quarter of
+# t2's power, so the shares are √(0.25/1.25) and √(1/1.25). (An older strip keeps it before the fader: a unit test.)
 am '{"enabled": true}'
 [[ "$(json "$WEB/api/v1/strips/t1" "d.get('auto_after_fader')")" == True ]] || fail "t1, made now, has no auto_after_fader"
 api POST /api/v1/buses '{"id": "aux", "name": "Aux", "format": "mono"}' >/dev/null
@@ -103,11 +104,11 @@ api PATCH /api/v1/strips/t1 '{"fader_db": -6.0206}' >/dev/null
 api PUT /api/v1/outputs/aux >/dev/null
 sleep 0.5
 OUT_FLOW=$(json "$WEB/api/v1/outputs/aux" "d['mxl_flow_id']") probe 1 1:1:1
-probe 1 1:1:0.35355338 2:2:0.70710677
+probe 1 1:1:0.2236068 2:2:0.89442719
 api PATCH /api/v1/strips/t1 '{"fader_db": 0}' >/dev/null
 api DELETE /api/v1/outputs/aux >/dev/null
 api DELETE /api/v1/buses/aux >/dev/null
-pass "the auto gain acts after the fader on a new strip: t1 pre-fader into an aux at 1.0 (no auto gain); the programme 0.707 × fader −6 dB (0.354)"
+pass "the auto gain acts after the fader on a new strip: t1 pre-fader into an aux at 1.0 (no auto gain); the share follows the fader: t1 0.5 × 0.447 (0.224), t2 0.894"
 api DELETE /api/v1/automixes/tones >/dev/null
 
 # The VAD: t1 (a tone) and vox (speech) analysed; 12 s, two periods.

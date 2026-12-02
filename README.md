@@ -953,8 +953,9 @@ The control side runs them every 10 ms; they drive one gain per strip or bus
 and channel (its *auto gain*: auto-level × auto-mix × each channel's deepest
 duck): where its chain has an `auto` node (placed like any processing node, one
 per chain), else after the chain, before the fader; on a strip made since 1.7.0
-(`auto_after_fader`) after the fader instead (its level is still measured before the
-fader). Before the fader, pre-fader sends carry it;
+(`auto_after_fader`) after the fader instead. The voice detection and the
+automix level always read at the auto gain's input (after the fader: a closed
+fader has no voice to detect). Before the fader, pre-fader sends carry it;
 the operator's fader multiplies with it. They are part of the mix (`vad`,
 `automixes`, `ducks`, `autolevels`), the show file and snapshots (section
 `auto`); they change gains, never the plan (adding or removing a member, target

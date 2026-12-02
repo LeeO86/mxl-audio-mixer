@@ -447,7 +447,10 @@ try {
   pass("operations: N-1s of Main for Vox and Guitar from the panel (mix-minus buses, shown on the console)");
 
   // Auto: an auto-mix of Vox and Guitar, a weight, a duck of Main under Vox. (Vox has an EQ boost near
-  // its 1 kHz tone from the processing steps: it gets the larger share.)
+  // its 1 kHz tone from the processing steps: it gets the larger share.) The automix measures where its
+  // gain acts, after the fader on these new strips: Vox's fader, dragged down above, goes back to 0 dB.
+  await api("/api/v1/strips/vox", { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ fader_db: 0 }) });
+  await until("vox fader at 0 dB", async () => (await api("/api/v1/strips/vox")).fader_db === 0);
   await page.keyboard.press("Escape");
   await menu("vox", "Auto-mix…");
   await page.getByRole("button", { name: "Show overview" }).click();
