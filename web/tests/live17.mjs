@@ -2,7 +2,8 @@
 // (24 more strips, each sent to two buses), two browsers on the console; the fader of one strip is moved
 // by PATCH (as a desk bridge does) and the time until the other browser's fader shows the new value is
 // measured, next to the time the mix event reached its WebSocket. Before 1.7.0 every status push redrew
-// every strip: 0.5–2 s here.
+// every strip: 0.5–2 s here. Then a desk-like stream of changes (50 a second): the last one must show soon
+// (1.7.1: the strips no longer redraw at the meter rate).
 //
 // Then the other 1.7.0 D items in the browser: the shared selection (D4), empty bank places (D5), the
 // bus type (D1), an EQ band off (D2) and the mic preamp (D6), with screenshots.
@@ -14,6 +15,7 @@ import { chromium } from "playwright-core";
 const [base, out, roundsArg = "20"] = process.argv.slice(2);
 const strip = "d3-1";
 const EXTRA = 24;
+const DESK = 48; // the strips of the desk-like stream at the end
 mkdirSync(out, { recursive: true });
 const rounds = Number(roundsArg);
 const executablePath = process.env.CHROME || "/usr/bin/google-chrome";
@@ -189,9 +191,49 @@ try {
   await a.locator(".bandtabs .bandoff").waitFor();
   await a.screenshot({ path: `${out}/amx17-D2-band-off.png` });
   pass("D2: a band switched off in the editor (enabled false on the API), shown off");
+  // A desk moving a fader on a desk-sized console (48 strips): 50 changes a second for 2 s, sent without
+  // waiting for the answers. The last value must show soon after the last change (1.7.0 kept the browser
+  // busy redrawing every strip at the meter rate, so the pushes queued: about 1 s here).
+  for (let i = EXTRA + 1; i <= DESK; i++) {
+    await call("POST", "/api/v1/strips", { id: `d3s-${i}`, name: `D3 ${i}`, format: "mono" });
+    for (const b of ["d3-a", "d3-b"]) await call("PUT", `/api/v1/sends/d3s-${i}/${b}`, {});
+  }
+  await watcher.locator(`[data-signal="d3s-${DESK}"]`).waitFor();
+  await watcher.waitForTimeout(1000);
+  const STREAM_LIMIT_MS = Number(process.env.LIVE_STREAM_LIMIT_MS || 500);
+  const sends = [];
+  let last = "";
+  const begin = Date.now();
+  for (let i = 0; i < 100; i++) {
+    const wait = begin + i * 20 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const db = Math.round((-40 + i * 0.3) * 10) / 10;
+    last = String(db);
+    sends.push(patch(`/api/v1/strips/${encodeURIComponent(strip)}`, { fader_db: db }));
+  }
+  const t0 = Date.now(); // wall clock: asking the page would wait while it is busy
+  await Promise.all(sends);
+  const t1 = await watcher.evaluate(
+    ([want]) =>
+      new Promise((resolve, reject) => {
+        const end = performance.now() + 5000;
+        const tick = () => {
+          if (document.querySelector(`[data-signal] .vtrack[role=slider][aria-valuenow="${want}"]`)) resolve(performance.timeOrigin + performance.now());
+          else if (performance.now() > end) reject(new Error(`fader ${want} not shown 5 s after a desk-like stream`));
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+    [last],
+  );
+  const streamMs = Math.round(t1 - t0);
+  console.log(`[live17.mjs] ${JSON.stringify({ stream: { changes: 100, per_s: 50, last_shown_ms: streamMs } })}`);
+  if (streamMs > STREAM_LIMIT_MS) throw new Error(`after a desk-like stream the last value showed after ${streamMs} ms, limit ${STREAM_LIMIT_MS} ms`);
+  pass(`a desk-like stream (50 changes/s for 2 s): the last value shows ${streamMs} ms after the last change (limit ${STREAM_LIMIT_MS} ms)`);
   await call("PUT", "/api/v1/selection", { signal: null });
 } finally {
   await browser.close();
   for (let i = 1; i <= EXTRA; i++) await call("DELETE", `/api/v1/strips/d3-${i}`);
+  for (let i = EXTRA + 1; i <= DESK; i++) await call("DELETE", `/api/v1/strips/d3s-${i}`).catch(() => {});
   for (const b of ["d3-a", "d3-b"]) await call("DELETE", `/api/v1/buses/${b}`);
 }
