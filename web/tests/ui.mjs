@@ -314,10 +314,15 @@ try {
   await until("listen-back off", async () => (await api("/api/v1/listen-back")) === null);
   pass("talkback: latched by a short press (the monitor's talkback dim shown), released; held talks only while held; listen-back of the return");
 
-  // VCAs and mute groups: made in the groups panel; the VCA fader by keys on both clients; spill; a mute
-  // group from the toolbar.
+  // VCAs and mute groups: made in the groups panel (from a strip menu since 1.7.0); the VCA fader by keys on
+  // both clients; spill; a mute group from the toolbar.
+  const menu = async (id, item) => {
+    await page.locator(`[data-signal="${id}"]`).getByRole("button", { name: /menu$/ }).click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
   await page.goto(`${base}/#console`);
-  await page.getByRole("button", { name: "VCAs & groups" }).click();
+  await menu("vox", "Assign VCA…");
+  await page.getByRole("dialog", { name: "Assign VCA" }).getByRole("button", { name: "Edit…" }).click();
   await page.getByLabel("New VCA id").fill("talent");
   await page.getByLabel("New VCA name").fill("Talent");
   await page.getByRole("button", { name: "+ VCA" }).click();
@@ -428,10 +433,6 @@ try {
 
   // Operations: N-1s of Main for the selection, made in the operations panel (from a strip's menu, 1.6.0 B9).
   await page.goto(`${base}/#console`);
-  const menu = async (id, item) => {
-    await page.locator(`[data-signal="${id}"]`).getByRole("button", { name: /menu$/ }).click();
-    await page.getByRole("menuitem", { name: item }).click();
-  };
   await menu("vox", "Operations…");
   await page.getByLabel("Select Vox").check();
   await page.getByLabel("Select Guitar").check();
@@ -449,7 +450,7 @@ try {
   // its 1 kHz tone from the processing steps: it gets the larger share.)
   await page.keyboard.press("Escape");
   await menu("vox", "Auto-mix…");
-  await page.getByRole("button", { name: "Add auto-mix…" }).click();
+  await page.getByRole("button", { name: "Show overview" }).click();
   await page.getByLabel("New auto-mix name").fill("Panel");
   await page.getByRole("button", { name: "+ Auto-mix" }).click();
   await page.getByLabel("Vox in Panel").check();

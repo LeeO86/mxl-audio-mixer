@@ -13,7 +13,13 @@
 // carries the auto-mix's colour mark, and a click on its auto-mix meter takes it out of the sharing (grey)
 // and back; a strip under VCAs shows a grey "VCA" cap where its fader is with them; a strip of two or more
 // channels unfolds (the triangle) into a fader per channel (StripMembers).
+//
+// 1.7.0 (A1–A6): every strip has the same rows, so the faders and the Mute / Sel / PFL / AFL buttons line up
+// across strips and buses: the pan row holds the pan or the surround button (a bus: empty), the state row
+// the auto gain and the VCAs (or nothing); a stereo strip's width sits with the trim. The ⋮ menu opens next
+// to its button (StripMenu); "Send to BUS" and a bus's "Receive from" tick every routed bus or source.
 import { computed, nextTick, ref, watch } from "vue";
+import CheckModal from "./CheckModal.vue";
 import Meter from "./Meter.vue";
 import MiniCurve from "./MiniCurve.vue";
 import MiniPot from "./MiniPot.vue";
@@ -43,10 +49,10 @@ import {
   patchSend,
   patchSignal,
   pickSignal,
+  reaches,
   select,
   selection,
-  sendSources,
-  sendTargets,
+  sendOf,
   sends,
   signalOf,
   signalPath,
@@ -144,8 +150,9 @@ function endRename(save) {
   if (save && name && name !== s.value.name) patchSignal(s.value.id, { name });
 }
 
-// The strip menu: a dialog over the mixer (B10, StripMenu).
+// The strip menu: next to its ⋮ button (A1, StripMenu).
 const menu = ref(false);
+const menuBtn = ref(null);
 // A click on the strip outside its controls selects it (B1): Shift a range, Ctrl (⌘) one more.
 function onPick(e) {
   if (props.compact || e.target.closest("button, input, select, textarea, a, label, [role=slider], .vfader, .meter, .members")) return;
@@ -153,22 +160,45 @@ function onPick(e) {
 }
 // The signals a menu action runs on: every selected one of its kind, when it is one of them (B1).
 const group = computed(() => linkedWith(s.value.id).filter((id) => isBus(id) === props.bus));
-const dialog = ref(""); // "send-to", "add-source", "subgroup", "format", "delete", "polarity"
+const dialog = ref(""); // "send-to", "receive-from", "subgroup", "format", "delete", "polarity"
 function choose(what) {
   menu.value = false;
-  if (what === "processing") open();
-  else dialog.value = what;
+  dialog.value = what;
 }
 
-// Routing from the console (C11): a new send at 0 dB from the source's output.
-const targets = computed(() => (dialog.value === "send-to" ? sendTargets(s.value.id) : []));
-const sources = computed(() => (dialog.value === "add-source" ? sendSources(s.value.id) : []));
-async function route(from, to) {
-  // "Send to" from several selected: each of them gets the send (those that can).
-  const froms = from === s.value.id ? group.value.filter((id) => id === from || sendTargets(id).some((b) => b.id === to)) : [from];
-  let ok = true;
-  for (const f of froms) ok = (await addSend(f, to)) && ok;
-  if (ok) dialog.value = "";
+// Routing from the console (C11, A6, A7): a tick per bus it sends to (or, on a bus, per source it receives
+// from), ticked when every selected one is routed there; OK adds the new sends at 0 dB from the source's
+// output and removes the unticked ones. A choice that would close a loop is greyed out.
+const routeItems = computed(() => {
+  const out = dialog.value === "send-to";
+  if (!out && dialog.value !== "receive-from") return [];
+  const pool = out ? buses.value : [...strips.value, ...buses.value];
+  return pool
+    .filter((x) => !group.value.includes(x.id))
+    .map((x) => {
+      const pairs = group.value.map((g) => (out ? [g, x.id] : [x.id, g]));
+      const n = pairs.filter(([f, t]) => sendOf(f, t)).length;
+      const loop = pairs.every(([f, t]) => !sendOf(f, t) && reaches(t, f));
+      return {
+        id: x.id,
+        name: x.name,
+        note: [x.subgroup ? "SUB" : "", !out && isBus(x.id) ? "bus" : ""].filter(Boolean).join(" "),
+        checked: n === 0 ? false : n === pairs.length ? true : null,
+        disabled: loop,
+        title: loop ? "would close a feedback loop" : "",
+      };
+    });
+});
+async function applyRouting(changes) {
+  const out = dialog.value === "send-to";
+  for (const [id, on] of Object.entries(changes)) {
+    for (const g of group.value) {
+      const [f, t] = out ? [g, id] : [id, g];
+      if (on && !sendOf(f, t) && !reaches(t, f)) await addSend(f, t);
+      else if (!on && sendOf(f, t)) await act(() => api.del(`/api/v1/sends/${encodeURIComponent(f)}/${encodeURIComponent(t)}`));
+    }
+  }
+  dialog.value = "";
 }
 
 // Subgroup (C12): every send into the bus post-fader at 0 dB.
@@ -278,15 +308,14 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
           ><span v-if="tally?.afv" class="afv" :class="{ open: tally.afv_open }" :title="`audio follows video: tally ${tally.index}, ${tally.afv_open ? 'open' : 'closed'}`"> AFV</span
           ><span v-if="vad" class="vad" :class="{ on: vad.active }" :title="`voice activity: ${vad.active ? 'speech' : 'no speech'}, probability ${vad.probability.toFixed(2)}`" :data-vad="vad.active ? 'speech' : 'quiet'"> ●</span></span
         >
-        <span v-if="automixColour" class="ammark" :style="{ background: automixColour }" :data-automix="myAutomix.id" :title="`auto-mix ${myAutomix.name}`"></span>
         <div v-if="!compact" class="sicons">
           <button class="sicon gear" :aria-label="`${s.name} processing`" title="open its processing" @click="open">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" /></svg>
           </button>
-          <button class="sicon" :aria-label="`${s.name} menu`" :aria-expanded="menu" title="routing, copy, auto-mix, MIDI learn, delete" @click="menu = !menu">
+          <button ref="menuBtn" class="sicon" :aria-label="`${s.name} menu`" :aria-expanded="menu" title="routing, copy, auto-mix, VCAs, mute groups, MIDI, delete" @click="menu = !menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="12" cy="19" r="2" /></svg>
           </button>
-          <StripMenu v-if="menu" :signal="s" :bus="bus" @close="menu = false" @choose="choose" />
+          <StripMenu v-if="menu" :signal="s" :bus="bus" :anchor="menuBtn" @close="menu = false" @choose="choose" />
         </div>
       </div>
     </div>
@@ -302,6 +331,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
 
     <template v-if="!bus">
       <MiniPot label="Trim" :value="s.trim_db" :min="-42" :max="42" :step="0.5" :format="(v) => fmtSigned(v)" @change="(v) => patchSignal(s.id, { trim_db: v })" />
+      <MiniPot v-if="s.format === 'stereo'" label="Width" :value="s.width" :min="0" :max="2" :step="0.01" :def="1" :format="(v) => `${Math.round(v * 100)}%`" @change="(v) => patchSignal(s.id, { width: v })" />
       <div class="polarity">
         <button
           v-if="s.polarity.length === 1"
@@ -359,7 +389,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
     </div>
     </div>
 
-    <StripPan v-if="!bus && !compact" :signal="s" />
+    <div v-if="!compact" class="panrow"><StripPan v-if="!bus" :signal="s" /></div>
     <div class="solo">
       <button data-learn="pfl" class="btn small" :class="soloed[s.id] === 'pfl' ? 'pfl' : 'secondary'" :aria-pressed="soloed[s.id] === 'pfl'" :aria-label="`PFL ${s.name}`" title="pre-fader listen" @click="toggleSolo(s.id, 'pfl')">PFL</button>
       <button v-if="!compact" data-learn="afl" class="btn small" :class="soloed[s.id] === 'afl' ? 'pfl' : 'secondary'" :aria-pressed="soloed[s.id] === 'afl'" :aria-label="`AFL ${s.name}`" title="after-fader listen" @click="toggleSolo(s.id, 'afl')">AFL</button>
@@ -368,6 +398,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
       <button data-learn="mute" class="btn mute" :class="[s.mute ? 'danger' : 'secondary', { othermute: !s.mute && otherMute }]" :aria-pressed="s.mute" :title="otherMute ? `muted by a ${otherMute === 'VCA' ? 'VCA' : 'mute group'}` : ''" @click="patchSignal(s.id, { mute: !s.mute })">Mute</button>
       <button v-if="!compact" class="btn sel" :class="selected ? '' : 'secondary'" :aria-pressed="selected" :aria-label="`${s.name} select`" title="select: the processing view edits it" @click="pickSignal(s.id, $event)">Sel</button>
     </div>
+    <div :class="{ staterow: !compact }">
     <button
       v-if="auto !== undefined"
       class="autogain small"
@@ -384,6 +415,7 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
     </button>
     <div v-if="myVcas.length && !compact" class="vcachips muted small" :title="`VCAs: ${myVcas.map((v) => v.name).join(', ')}`">
       <span v-for="v in myVcas" :key="v.id" class="vcachip" :style="{ borderColor: v.colour || 'var(--border)' }">{{ v.name }}</span>
+    </div>
     </div>
 
     <StripMembers v-if="unfolded && canUnfold" :signal="s" :meters="meters" :scale="scale" :alignment="alignment" :colour="colour" :muted="s.mute || !!otherMute" />
@@ -427,20 +459,14 @@ const fmtSend = (v) => (v <= -60 ? "−∞" : fmtSigned(v));
         <button class="btn" @click="dialog = ''">Done</button>
       </div>
     </Modal>
-    <Modal v-if="dialog === 'send-to'" :title="`Send ${s.name} to…`" @close="dialog = ''">
-      <p class="note">A new send at 0 dB from {{ bus ? "the bus after its fader" : "the strip after its fader and pan" }}; change its level and tap on the strip or in Routing.</p>
-      <div class="pickgrid">
-        <button v-for="b in targets" :key="b.id" class="btn secondary" :data-pick="b.id" @click="route(s.id, b.id)">{{ b.name }}<span v-if="b.subgroup" class="muted small"> SUB</span></button>
-      </div>
-      <div v-if="!targets.length" class="empty">No bus left to send to.</div>
-    </Modal>
-    <Modal v-if="dialog === 'add-source'" :title="`Add a source to ${s.name}`" @close="dialog = ''">
-      <p class="note">A new send into {{ s.name }} at 0 dB from the source's output (a strip after its fader and pan, a bus after its fader).</p>
-      <div class="pickgrid">
-        <button v-for="x in sources" :key="x.id" class="btn secondary" :data-pick="x.id" @click="route(x.id, s.id)">{{ x.name }}</button>
-      </div>
-      <div v-if="!sources.length" class="empty">Every strip and bus already sends here.</div>
-    </Modal>
+    <CheckModal
+      v-if="dialog === 'send-to' || dialog === 'receive-from'"
+      :title="dialog === 'send-to' ? 'Send to' : 'Receive from'"
+      :items="routeItems"
+      :empty="dialog === 'send-to' ? 'No other bus.' : 'No other strip or bus.'"
+      @close="dialog = ''"
+      @ok="applyRouting"
+    />
     <Modal v-if="dialog === 'subgroup'" :title="s.subgroup ? `${s.name}: plain bus` : `${s.name}: subgroup`" @close="dialog = ''">
       <template v-if="!s.subgroup">
         <p>Every send into {{ s.name }} is then taken after its source's fader and pan at 0 dB, and its level is locked: the bus fader is the group level.</p>

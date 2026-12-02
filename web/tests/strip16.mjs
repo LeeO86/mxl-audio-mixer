@@ -95,7 +95,7 @@ try {
   await strip("a16-m2").screenshot({ path: `${out}/strip16-A2-name.png` });
   pass("A2: the name sits below the fader, two lines then …, with the full name as tooltip");
 
-  // A3: the first strip's menu is not covered at the left edge (a dialog over the mixer since B10).
+  // A3: the first strip's menu is not covered at the left edge (beside its ⋮ button since 1.7.0).
   const first = page.locator(".strips [data-signal]").first();
   await first.getByRole("button", { name: /menu$/ }).click();
   const menu = page.getByRole("menu");
@@ -127,14 +127,16 @@ try {
   await fmt.waitFor({ state: "detached" });
   pass("A4: Change to … sits beside Close in the format dialog, the same style");
 
-  // A5: the L/R pan right above PFL/AFL, on every format: the 5.1 strip's balance.
-  const panBox = await strip("a16-51").locator(".strippan").boundingBox();
-  const soloBox = await strip("a16-51").locator(".solo").boundingBox();
+  // A5: the L/R pan right above PFL/AFL: the stereo strip's balance. (1.7.0 A4: a strip with the surround
+  // button has its L/R pan in the surround dialog, not in the strip.)
+  const panBox = await strip("a16-st").locator(".strippan").boundingBox();
+  const soloBox = await strip("a16-st").locator(".solo").boundingBox();
   if (soloBox.y - (panBox.y + panBox.height) > 8 || soloBox.y < panBox.y) throw new Error("the pan is not right above PFL/AFL");
-  await strip("a16-51").locator(".strippan .minipot", { hasText: "Bal" }).locator("input").fill("0.5");
-  await until("5.1 balance 0.5", async () => (await strip16("a16-51")).pan === 0.5);
+  await strip("a16-st").locator(".strippan .minipot", { hasText: "Bal" }).locator("input").fill("0.5");
+  await until("stereo balance 0.5", async () => (await strip16("a16-st")).pan === 0.5);
   if (await strip("a16-51").locator(".surroundpad").count()) throw new Error("a panner picture in the strip");
-  pass("A5: L/R pan above PFL/AFL; the 5.1 strip has a balance; no surround picture in the strip");
+  if (await strip("a16-51").locator(".strippan .minipot").count()) throw new Error("the 5.1 strip shows its pan beside the surround button");
+  pass("A5: L/R pan above PFL/AFL; the 5.1 strip has the surround button only; no surround picture in the strip");
 
   // A6: Mic16 sends to a 5.1 bus: the surround button opens the panner.
   await strip("a16-m").getByLabel("Mic16 surround pan").click();
@@ -180,14 +182,14 @@ try {
   await page.keyboard.press("Escape");
   pass("A8: a 5.1 strip has a panner per channel (LFE none); one click restores 1:1");
 
-  // A9: both auto-mix members carry the same colour mark.
-  const mark = (id) => strip(id).locator('.ammark[data-automix="a16-am"]');
-  await mark("a16-m").waitFor();
-  const c1 = await mark("a16-m").evaluate((el) => getComputedStyle(el).backgroundColor);
-  const c2 = await mark("a16-m2").evaluate((el) => getComputedStyle(el).backgroundColor);
-  if (c1 !== c2 || !c1) throw new Error(`marks ${c1} ${c2}`);
-  if (await strip("a16-st").locator(".ammark").count()) throw new Error("a mark on a strip of no auto-mix");
-  pass(`A9: the auto-mix members carry its colour mark (${c1})`);
+  // A9 (1.7.0 A2): no auto-mix mark beside the gear; the auto-mix meter keeps its colour.
+  if (await page.locator(".ammark").count()) throw new Error("an auto-mix mark beside the gear");
+  const am = (id) => strip(id).getByLabel(/auto gain$/);
+  await am("a16-m").waitFor({ timeout: 8000 });
+  const c1 = await am("a16-m").evaluate((el) => getComputedStyle(el).getPropertyValue("--am"));
+  const c2 = await am("a16-m2").evaluate((el) => getComputedStyle(el).getPropertyValue("--am"));
+  if (c1 !== c2 || !c1) throw new Error(`auto-mix colours ${c1} ${c2}`);
+  pass(`A9: no mark beside the gear (1.7.0); the auto-mix members' meters carry its colour (${c1})`);
 
   // A11: a click on the auto-mix meter takes Mic16 out of the sharing (grey), again back in.
   const meter = strip("a16-m").getByLabel("Mic16 auto gain");

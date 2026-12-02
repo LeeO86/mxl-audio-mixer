@@ -3,11 +3,12 @@
 // a wider strip's button opens a dialog with every channel's source side by side, and the Link switch
 // (C3): linked, only the first channel is chosen and the others follow in order on the same input.
 // Linked is remembered per strip in this browser; without a choice, linked while the patch is in order.
+// An MXL input shows what is routed to it, as the graph names it (1.7.0 A16): "RX1 Audio1·2", not "1·2".
 import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import { channelLabels, isLinked, linkedPatch } from "../console.js";
 import { signalPatchKey, signalPatchOf, signalPatchText, signalSources } from "../patchsources.js";
-import { live, patchSignal, store, stored } from "../store.js";
+import { inputName, live, patchSignal, store, stored } from "../store.js";
 
 const props = defineProps({ signal: { type: Object, required: true } });
 const s = computed(() => props.signal);
@@ -42,7 +43,7 @@ const talkOptions = computed(() => {
 });
 const patchOptions = computed(() =>
   inputs.value.flatMap((i) =>
-    Array.from({ length: Math.max(i.channels || 0, 2) }, (_, c) => ({ value: `${i.input}:${c + 1}`, text: `${i.input}·${c + 1}`, dim: !i.channels || c >= i.channels })),
+    Array.from({ length: Math.max(i.channels || 0, 2) }, (_, c) => ({ value: `${i.input}:${c + 1}`, text: `${inputName(i)}·${c + 1}`, dim: !i.channels || c >= i.channels })),
   ),
 );
 // Buses, direct outs and virtual outputs as inputs (D1); a loop is greyed out and refused by the server.
@@ -80,7 +81,11 @@ function pick(ch, value) {
 }
 const labels = computed(() => channelLabels(s.value.format));
 const chLabel = (ch) => labels.value[ch] || String(ch + 1);
-const patchText = (p) => (!p ? "—" : "talkback" in p ? `TB ${p.talkback}` : "input" in p ? `${p.input}·${p.channel}` : signalPatchText(p));
+const inputText = (p) => {
+  const i = inputs.value.find((x) => x.input === p.input);
+  return `${i ? inputName(i) : `Input ${p.input}`}·${p.channel}`;
+};
+const patchText = (p) => (!p ? "—" : "talkback" in p ? `TB ${p.talkback}` : "input" in p ? inputText(p) : signalPatchText(p));
 </script>
 
 <template>

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — 1.7.0
+
+- A1: the strip and bus ⋮ menu opens next to its button again (to its left, to its right where there is no room), always inside the window.
+- A2: no auto-mix mark beside the gear any more (the auto-mix meter keeps the auto-mix's colour).
+- A3: every strip, bus and VCA has the same rows: the faders have one height and Mute / Sel / PFL / AFL sit on the same rows across strips.
+- A4: a strip shows either its pan or the surround button, never both (the L/R pan is then in the surround dialog; a stereo strip's width moved under its trim).
+- A5: the grip to move a strip is a field of dots instead of a dashed bar.
+- A6: "Send to…" is "Send to BUS…": a dialog titled "Send to" with a tick per bus, routed buses ticked; OK adds the ticked and removes the unticked sends.
+- A7: on a bus "Add source…" is "Receive from…", the same dialog for its sources.
+- A8: "Add auto-mix" in the auto-mix dialog makes a new auto-mix with the strip at once; "Show overview" opens the auto-mixes.
+- A9: the menu item "Processing…" is gone (the gear opens it).
+- A10: the "VCAs & groups" toolbar button is gone; "Assign VCA…" in the strip menu ticks VCAs or makes a new one ("Edit…" opens their settings).
+- A11: "Assign mute group…" in the strip menu, the same for mute groups.
+- A12: a VCA has a ⋮ menu: "Assign channels…" ticks its members.
+- A13: the "MIDI" toolbar button is gone; "MIDI devices…" and MIDI learn are in the strip and bus menus.
+- A14: "n selected" with Clear sits left of the view, on the accent colour.
+- A15: "Copy settings…" ticks several targets (OK / Cancel) or copies "To selected"; the source may be outside the selection.
+- A16: an MXL input in the strip's input list and button shows what is routed to it, as the graph names it ("RX1 Audio1·2"), not "1·2".
+
 ## 1.6.0 (2026-11-06)
 
 - **Behaviour change (A5–A7): the surround panner is no processing block any more but the strip's surround pan** (`surround` on the strip; the Panner block is gone from the add list, a new `surround-pan` node is refused with 400). It pans the strip's post-pan sends into 5.1, 7.1, 5.1.4 and 7.1.4 buses, each in that bus's own layout; every other bus, a direct out and an output get the strip's L/R pan (before: the panner's layout, down-mixed). Old shows load: an active panner node becomes the strip's surround pan (its layout is dropped, its L/R pan centred), a bypassed one is removed, a logic `set-param` on it is removed with its wires; wider strips' L/R pan (unused before) is centred. What that changes is listed per strip in `load_warnings` (entries starting "1.5 show: ": the buses that now get the L/R pan instead of the down-mix, a height lost in a bus without one, post-pan outputs that are stereo now) and in a banner; the show import answers it as `upgraded`. A mix saved by 1.6.0 carries `"schema": 16`, so this runs once. Downgrade: 1.5.x loads a 1.6 `mix.json` tolerantly without `schema`, `surround`, `members` and `unlinked` (the original kept as `mix.json.newer`): the strips pan L/R only and the member offsets are gone; its show import refuses a 1.6 show file.

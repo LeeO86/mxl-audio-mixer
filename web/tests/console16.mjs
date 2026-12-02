@@ -158,7 +158,7 @@ try {
     const g = await api("/api/v1/strips/gtr");
     return g.trim_db === 6 && db(g.fader_db) === -4 && g.name === "Guitar" && g.chain.find((n) => n.id === "hpf")?.freq_hz === 80;
   });
-  pass("B10, B11: the strip menu is a dialog over the mixer; Copy settings to the selected gives gtr vox's trim, fader and processing, not its name");
+  pass("B10, B11: the strip menu; Copy settings to the selected gives gtr vox's trim, fader and processing, not its name");
 
   // B7: auto-mix from the menu: both selected join, then none.
   amId = (await send("POST", "/api/v1/automixes", { name: "Panel 16" })).id;
@@ -170,10 +170,10 @@ try {
   await page.getByRole("button", { name: "None" }).click();
   await until("none in the auto-mix", async () => (await api(`/api/v1/automixes/${amId}`)).members.length === 0);
   await menu("vox", "Auto-mix…");
-  await page.getByRole("button", { name: "Add auto-mix…" }).click();
+  await page.getByRole("button", { name: "Show overview" }).click();
   await page.getByRole("dialog", { name: "Auto-mixes (gain sharing)" }).waitFor();
   await page.keyboard.press("Escape");
-  pass("B7: Auto-mix in the strip menu: the two selected join and leave; Add auto-mix opens the auto-mix dialog");
+  pass("B7: Auto-mix in the strip menu: the two selected join and leave; Show overview opens the auto-mix dialog");
 
   // B5: the meter scale from the menu.
   await menu("main");

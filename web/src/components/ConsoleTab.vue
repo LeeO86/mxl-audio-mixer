@@ -6,7 +6,9 @@
 // the input strips, one of only the buses, and the show's custom views (B3, ViewEditor); strips and
 // buses are dragged by their grip into another place (B2: the show's order; in a custom view, the
 // view's); a click selects strips, Shift a range, Ctrl one more (B1); the strip and bus menus hold what
-// the toolbar had (B5–B9), as dialogs (B10).
+// the toolbar had (B5–B9), as dialogs (B10). 1.7.0: the menus open next to their ⋮ button (A1); the VCAs and
+// mute groups are assigned from the menus (A10–A12) and the MIDI devices are in them too (A13), so the
+// toolbar buttons are gone; "n selected" sits left of the view (A14).
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from "vue";
 import AutomationPanel from "./AutomationPanel.vue";
 import AutomixPanel from "./AutomixPanel.vue";
@@ -221,14 +223,22 @@ watch(
 );
 watch(adding, (k) => (consoleUi.add = k));
 const panelOpen = (p) => consoleUi.panel === p;
-const togglePanel = (p) => (consoleUi.panel = consoleUi.panel === p ? "" : p);
 const closePanel = () => (consoleUi.panel = "");
 // The menu of an empty side (B6): a placeholder strip with its menu.
 const emptyMenu = ref(""); // "strip" or "bus"
+const emptyAnchor = ref(null);
+function openEmpty(e, k) {
+  emptyAnchor.value = e.currentTarget;
+  emptyMenu.value = emptyMenu.value === k ? "" : k;
+}
 </script>
 
 <template>
   <Teleport to="#tabtools" defer>
+    <div v-if="selectedCount > 1" class="group selinfo" data-selection>
+      <span><strong>{{ selectedCount }}</strong> selected: linked</span>
+      <button class="btn small" title="keep only the strip of the processing view" @click="clearSelection">Clear</button>
+    </div>
     <div class="group">
       <span class="caption">View</span>
       <Segmented v-model="view" :options="viewOptions" label="Console view" />
@@ -242,17 +252,6 @@ const emptyMenu = ref(""); // "strip" or "bus"
       </select>
     </div>
   </Teleport>
-  <div class="toolbar">
-    <div v-if="selectedCount > 1" class="group selinfo" data-selection>
-      <span><strong>{{ selectedCount }}</strong> selected: linked</span>
-      <button class="btn small secondary" title="keep only the strip of the processing view" @click="clearSelection">Clear</button>
-    </div>
-    <span class="spacer"></span>
-    <div class="group">
-      <button class="btn secondary" :aria-pressed="panelOpen('groups')" @click="togglePanel('groups')">VCAs &amp; groups</button>
-      <button class="btn secondary" :aria-pressed="panelOpen('midi')" :class="{ on: midi.state === 'ready' }" title="MIDI control surfaces: Mackie Control, MIDI learn" @click="togglePanel('midi')">MIDI</button>
-    </div>
-  </div>
   <div v-if="muteGroups.length" class="toolbar mutegroups">
     <span class="caption">Mute groups</span>
     <button
@@ -309,7 +308,7 @@ const emptyMenu = ref(""); // "strip" or "bus"
       <button class="btn" @click="add">Add</button>
     </div>
   </Modal>
-  <StripMenu v-if="emptyMenu" :bus="emptyMenu === 'bus'" @close="emptyMenu = ''" />
+  <StripMenu v-if="emptyMenu" :bus="emptyMenu === 'bus'" :anchor="emptyAnchor" @close="emptyMenu = ''" />
 
   <div v-if="!live.mix" class="empty">Loading the mix…</div>
   <div v-else ref="consoleEl" class="console" :class="{ moving: !!moving }" @pointermove="gripMove" @pointerup="gripUp" @pointercancel="moving = null">
@@ -318,7 +317,7 @@ const emptyMenu = ref(""); // "strip" or "bus"
         <section class="strip placeholder" :class="{ bus: onlyBuses }" :data-placeholder="onlyBuses ? 'bus' : 'strip'">
           <div class="shead">
             <span class="sname muted">{{ onlyBuses ? "No bus" : "No strip" }}</span>
-            <button class="btn small secondary" :aria-label="onlyBuses ? 'Bus menu' : 'Strip menu'" @click="emptyMenu = onlyBuses ? 'bus' : 'strip'">Menu…</button>
+            <button class="btn small secondary" :aria-label="onlyBuses ? 'Bus menu' : 'Strip menu'" @click="openEmpty($event, onlyBuses ? 'bus' : 'strip')">Menu…</button>
           </div>
           <p class="muted small">Its menu adds one.</p>
         </section>
@@ -363,7 +362,7 @@ const emptyMenu = ref(""); // "strip" or "bus"
             <section class="strip bus placeholder" data-placeholder="bus">
               <div class="shead">
                 <span class="sname muted">No bus</span>
-                <button class="btn small secondary" aria-label="Bus menu" @click="emptyMenu = 'bus'">Menu…</button>
+                <button class="btn small secondary" aria-label="Bus menu" @click="openEmpty($event, 'bus')">Menu…</button>
               </div>
               <p class="muted small">Its menu adds one.</p>
             </section>

@@ -110,6 +110,12 @@ const FAKE = () => {
   Object.defineProperty(navigator, "requestMIDIAccess", { value: async () => ({ inputs, outputs, sysexEnabled: true, onstatechange: null }), configurable: true });
 };
 
+// The MIDI devices dialog, from a strip menu (1.7.0 A13: no MIDI button in the toolbar).
+const midiPanel = async (p) => {
+  await p.locator('[data-signal="vox"]').getByRole("button", { name: /menu$/ }).click();
+  await p.getByRole("menuitem", { name: "MIDI devices…" }).click();
+};
+
 const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
 try {
   // No Web MIDI: the panel says so.
@@ -117,7 +123,7 @@ try {
   await bare.addInitScript(() => Object.defineProperty(navigator, "requestMIDIAccess", { value: undefined, configurable: true }));
   const nomidi = await bare.newPage();
   await nomidi.goto(`${base}/#console`);
-  await nomidi.getByRole("button", { name: "MIDI", exact: true }).click();
+  await midiPanel(nomidi);
   await nomidi.getByRole("button", { name: "Connect MIDI" }).click();
   await nomidi.locator('[data-midi-state="unsupported"]').waitFor();
   await nomidi.getByRole("dialog").screenshot({ path: `${out}/midi-unsupported.png` });
@@ -136,7 +142,7 @@ try {
   const clearSent = () => page.evaluate(() => (window.__midi.sent.length = 0));
   const hasSent = (port, data) => until(`${port} gets ${data}`, async () => (await sentTo(port)).some((d) => d.join() === data.join()));
 
-  await page.getByRole("button", { name: "MIDI", exact: true }).click();
+  await midiPanel(page);
   await page.getByRole("button", { name: "Connect MIDI" }).click();
   await page.getByLabel("X-Touch mode").selectOption("mcu");
   await page.getByLabel("nanoKONTROL mode").selectOption("generic");
@@ -224,7 +230,7 @@ try {
   await page.waitForTimeout(500);
   await push("nanoKONTROL", [0x90, 36, 0x7f]);
   await until("gtr unmuted by note 36 after a reload", async () => (await api("/api/v1/strips/gtr")).mute === false);
-  await page.getByRole("button", { name: "MIDI", exact: true }).click();
+  await midiPanel(page);
   await page.locator("[data-midi-map]").nth(1).waitFor();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export" }).click();

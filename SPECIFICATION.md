@@ -762,6 +762,26 @@ new ones:
   fader at its position with them. "Sel" beside Mute selects the strip. A strip of two
   or more channels unfolds (the triangle left of its format) into a fader, trim, mute
   and meter per channel under a link bar (§5).
+- 1.7.0 (A1–A16): the strip and bus menus open next to their ⋮ button (to its left,
+  to its right where there is no room; always inside the window), not as dialogs;
+  "Processing" is not in them (the gear opens it). Every strip, bus and VCA has the
+  same rows, so the faders and the Mute / Sel / PFL / AFL buttons line up: a strip
+  shows either its L/R pan or, when it has post-pan sends into a surround bus, the
+  surround button (its L/R pan is then in the surround dialog); a stereo strip's width
+  sits under the trim; the auto gain and the VCA names share one row. No auto-mix mark
+  beside the gear. The grip to move a strip is a field of dots. "Send to BUS" (and on
+  a bus "Receive from") is a dialog with a tick per bus (per source) that is ticked
+  when routed: OK adds the ticked (0 dB from the source's output) and removes the
+  unticked sends. "Auto-mix" offers "Add auto-mix" (a new one with the strip at once)
+  and "Show overview" (the auto-mixes dialog). "Assign VCA" and "Assign mute group"
+  tick the strip (or the selected ones) into VCAs and mute groups or make a new one
+  with them; "Edit…" there opens the VCA and mute group settings (names, colours,
+  recall-safe, remove). A VCA has a ⋮ menu: "Assign channels" ticks its members.
+  The toolbar buttons "VCAs & groups" and "MIDI" are gone: the MIDI devices are in
+  the menus ("MIDI devices…"), with MIDI learn. "n selected" with Clear sits left of
+  the view, on the accent colour. "Copy settings" ticks several targets (OK), or
+  copies "To selected" (the source may be outside the selection). An MXL input shows
+  what is routed to it, as the graph names it ("RX1 Audio1·2", not "1·2").
 
 ### 12.2 Processing chain editor
 
