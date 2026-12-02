@@ -241,8 +241,8 @@ function openEmpty(e, k) {
 
 <template>
   <Teleport to="#tabtools" defer>
-    <div v-if="selectedCount > 0" class="group selinfo" data-selection>
-      <span><strong>{{ selectedCount }}</strong> selected<template v-if="selectedCount > 1">: linked</template></span>
+    <div v-if="selectedCount > 1" class="group selinfo" data-selection>
+      <span><strong>{{ selectedCount }}</strong> selected: linked</span>
       <button class="btn small" title="select nothing" @click="clearSelection">Clear</button>
     </div>
     <div class="group">
@@ -259,6 +259,11 @@ function openEmpty(e, k) {
     </div>
   </Teleport>
   <div class="toolbar">
+    <!-- One selected: the info sits here, so the tab tools beside the tabs stay on one row (several: beside the view, A14). -->
+    <div v-if="selectedCount === 1" class="group" data-selection>
+      <span>1 selected</span>
+      <button class="btn small secondary" title="select nothing" @click="clearSelection">Clear</button>
+    </div>
     <span class="spacer"></span>
     <div class="group">
       <label class="check" title="on: this browser shows the selection of the desk and other clients and shares its own; off: it keeps its own" data-follow-hardware
