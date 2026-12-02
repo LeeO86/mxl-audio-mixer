@@ -1,6 +1,6 @@
 // Browser check of the console's 1.4.0 strip handling (C1-C12) against a running mixer
 // (tests/integration/ui.sh): several strips at once, the new one selected, rename in place, the gear,
-// the linked input patch, phase on a 5.1 strip, "Send to BUS…" and "Receive from…", a subgroup, delete, the
+// the linked input patch, phase on a 5.1 strip, "Send to BUS…" and "Receive from…", a subgroup (a label), delete, the
 // divider. Every action through the UI, checked on the API. Screenshots go to <out dir>.
 //
 // node web/tests/console.mjs <http base> <out dir>
@@ -126,22 +126,22 @@ try {
   await until("Guest 2 → Main", async () => (await api(`/api/v1/sends/${g2}/main`)).gain_db === 0);
   pass("Send to BUS… and Receive from…: new sends at 0 dB");
 
-  // C12: a bus made a subgroup: its send at −10 dB becomes 0 dB post-pan, locked on the strip.
+  // C12, a label since 1.7.0 (D326): a bus made a subgroup keeps its send at −10 dB; the strip shows SUB.
   await send("POST", "/api/v1/buses", { id: "it-grp", name: "Grp", format: "stereo" });
   made.buses.push("it-grp");
   await send("PUT", `/api/v1/sends/${g1}/it-grp`, { gain_db: -10 });
   await menuItem("it-grp", "Subgroup…");
   const dialog = page.getByRole("dialog", { name: "Grp: subgroup" });
-  await dialog.locator(".warnbox", { hasText: "1 of its 1 sends" }).waitFor();
+  await dialog.getByText("A label only").waitFor();
   await page.screenshot({ path: `${out}/console-subgroup.png` });
   await dialog.getByRole("button", { name: "Make it a subgroup" }).click();
-  await until("Grp a subgroup, its send locked", async () => {
+  await until("Grp a subgroup, its send unchanged", async () => {
     const s = await api(`/api/v1/sends/${g1}/it-grp`);
-    return (await api("/api/v1/buses/it-grp")).subgroup === true && s.gain_db === 0 && s.tap === "post-pan";
+    return (await api("/api/v1/buses/it-grp")).subgroup === true && s.gain_db === -10;
   });
-  await strip(g1).locator('[data-subgroup-send="it-grp"]').waitFor({ timeout: 3000 });
+  await strip(g1).locator('[data-send="it-grp"]').waitFor({ timeout: 3000 });
   await strip("it-grp").locator(".fmt .sub").waitFor();
-  pass("subgroup: the send at −10 dB now post-pan at 0 dB, shown locked on the strip");
+  pass("subgroup: a label (SUB on the strip), the send stays at −10 dB");
 
   // C10 from the console: the strip menu opens the format selector; one press only arms the change.
   await menuItem("it-grp", "Format…");

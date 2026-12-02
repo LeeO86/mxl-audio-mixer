@@ -366,8 +366,11 @@ rates other than 48 kHz, recording.
     and mute) runs here; nodes after it run post-fader. At most one. Without one the
     fader stage follows the chain (every show before 1.6: the same sound).
   - `auto` (C6): the gain-sharing automixer and ducking (§8); anywhere, also after
-    the fader. Without one it acts just before the fader stage. The VAD reads at its
-    input.
+    the fader. Without one it acts just before the fader stage; on a strip made since
+    1.7.0 (`auto_after_fader: true`, set when a strip is created) just after it (the
+    VAD and the automix's level still read before the fader, so the sharing does not
+    follow the operator's fader). An older strip keeps it before the fader. The VAD
+    reads at the node's input.
   - `direct-out` (C5): published here (§4.3); the signal passes on. Strips only.
     Since 1.7.0 a tap with a path of its own (C4): the processing nodes whose
     `branch` names it run, in chain order, on its signal only (not in the flow, no
@@ -899,9 +902,10 @@ unchanged and old clients keep working: every new field has a default that is no
 
 - **Bus type (D1).** `type` on every bus: `main` (default), `subgroup`, `aux`, `matrix`,
   `minus`. A label for the operator and the desk: routing is the same for all types (any bus
-  feeds any other; the loop rule stays). Only what existed before stays bound to it: a
-  `subgroup` takes its sends post-fader at 0 dB (C12; `"subgroup": true|false` is still taken and
-  sets the type), a mix-minus follows its `minus` (which does not depend on the type). A 1.6
+  feeds any other; the loop rule stays). A `subgroup` is a label too (D326): its sends are
+  taken as stored, no longer locked post-fader at 0 dB (`"subgroup": true|false` is still taken
+  and sets the type). 1.6 stored the locked values, so an older show sounds the same. A mix-minus
+  follows its `minus` (which does not depend on the type). A 1.6
   show's subgroup and mix-minus buses get `subgroup` and `minus` at load. Every bus in `GET
   /api/v1/buses`, the mix and its events carries `type`.
 

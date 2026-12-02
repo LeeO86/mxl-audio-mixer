@@ -21,7 +21,7 @@ watch(
   { immediate: true },
 );
 const set = (body) => patchSignal(s.value.id, body);
-// The bus types (D1, 1.7.0): labels; only a subgroup changes its sends (post-fader at 0 dB).
+// The bus types (D1, 1.7.0): labels only; routing is the same for all (a subgroup too since D326).
 const BUS_TYPES = [
   ["main", "Main"],
   ["subgroup", "Subgroup"],
@@ -77,7 +77,7 @@ const depth = computed(() => {
       </div>
       <div v-if="bus">
         <label>Type</label>
-        <select :value="s.type || 'main'" aria-label="Bus type" title="a label for the operator and a desk; a subgroup takes its sends post-fader at 0 dB" @change="set({ type: $event.target.value })">
+        <select :value="s.type || 'main'" aria-label="Bus type" title="a label for the operator and a desk; routing is the same for every type" @change="set({ type: $event.target.value })">
           <option v-for="[v, l] in BUS_TYPES" :key="v" :value="v">{{ l }}</option>
         </select>
       </div>

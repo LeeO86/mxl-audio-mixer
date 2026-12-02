@@ -638,7 +638,7 @@ mod tests {
         assert!(m.send("host", "main").is_none(), "moved");
         assert!(m.send("host", "aux").is_some(), "the pre-fader aux stays");
         assert!(m.send("host", "group-1").is_some());
-        assert!(m.is_subgroup("group-1"));
+        assert!(m.bus("group-1").is_some_and(|b| b.subgroup));
         assert!(m.send("group-1", "main").is_some());
         assert!(m.send("phone", "main").is_some());
         // A mix-minus of main without phone: grouping phone is refused.

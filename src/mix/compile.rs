@@ -625,9 +625,12 @@ impl Build<'_> {
         let marked = chain.iter().any(|p| p.kind == (ProcKind::Fader {}));
         let mut pre_fader = None;
         let mut meter = None;
-        // The fader stage (and the default auto gain before it) on `cur`.
+        // The fader stage on `cur`, and the default auto gain (no automixer
+        // node) before it, or after it on a strip made since 1.7.0.
+        let auto_after = stage.is_some_and(|s| s.auto_after);
         let mut fader = |b: &mut Self, cur: &mut Span, vad: &mut Option<Span>, latency: usize| {
-            if let (Some((key, format, sig)), false) = (&auto, explicit_auto) {
+            let default_auto = auto.as_ref().filter(|_| !explicit_auto);
+            if let (Some((key, format, sig)), false) = (default_auto, auto_after) {
                 *vad = Some(*cur);
                 *cur = b.auto_node(key, signal, *format, *sig, *cur);
             }
@@ -636,6 +639,13 @@ impl Build<'_> {
                 let (level, out) = b.fader_stage(stage, *cur);
                 meter = Some(level);
                 *cur = out;
+            }
+            // After the fader the gain acts there, but the VAD and the level the
+            // automix shares by still read before the fader: the sharing does not
+            // follow the operator's fader (D327).
+            if let (Some((key, format, sig)), true) = (default_auto, auto_after) {
+                *vad = Some(pre_fader.expect("set above").0);
+                *cur = b.auto_node(key, signal, *format, *sig, *cur);
             }
         };
         for p in chain {
@@ -732,6 +742,9 @@ impl Build<'_> {
 /// A signal's fader stage (C3): the strip's fader, audio-follows-video and
 /// mute, or a bus's fader: (node key, signature, values) each.
 struct FaderStage {
+    /// The default auto gain (no automixer node) comes after the fader stage,
+    /// not before it: strips made since 1.7.0 (`Strip::auto_after_fader`).
+    auto_after: bool,
     fader: (String, u64, Vec<f32>),
     afv: Option<(String, u64, Vec<f32>)>,
     mute: Option<(String, u64, Vec<f32>)>,
@@ -1118,6 +1131,7 @@ impl Compiler {
                         })
                         .collect();
                     let stage = FaderStage {
+                        auto_after: s.auto_after_fader,
                         fader: (format!("strip/{}/fader", s.id), shape, fader),
                         afv,
                         mute: Some((format!("strip/{}/mute", s.id), shape, open)),
@@ -1395,6 +1409,7 @@ impl Compiler {
                     let fader =
                         mix.fader_gain(&bus.id, bus.fader_db, bus.mute, &vca_effects, &grouped);
                     let stage = FaderStage {
+                        auto_after: false,
                         fader: (
                             format!("bus/{}/fader", bus.id),
                             hash((format_name(bus.format), chain_sig)),
@@ -2029,6 +2044,7 @@ mod tests {
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            auto_after_fader: false,
             preamp: Default::default(),
             patch_b: Vec::new(),
             input_set: Default::default(),
@@ -3013,6 +3029,13 @@ mod tests {
         let mut c = compiler.compile(&pre, 48, 0, &aux_slots, &HashMap::new());
         let out = run(&mut c, &inputs, 1);
         assert!((out.0[&4][0][0] - 0.25).abs() < 1e-6, "{}", out.0[&4][0][0]);
+        // A strip made since 1.7.0: the default auto gain comes after the
+        // fader, so the pre-fader send does not carry it.
+        let mut after = pre.clone();
+        after.strips[0].auto_after_fader = true;
+        let mut c = compiler.compile(&after, 48, 0, &aux_slots, &HashMap::new());
+        let out = run(&mut c, &inputs, 1);
+        assert!((out.0[&4][0][0] - 0.5).abs() < 1e-6, "{}", out.0[&4][0][0]);
         // An auto node first in the chain: the gain and the VAD tap move there,
         // before a +6 dB EQ.
         pre.strips[0].chain = vec![
@@ -3227,10 +3250,10 @@ mod tests {
         assert_eq!(out.0[&1].len(), 2);
     }
 
-    /// C12: a send into a subgroup is post-pan at 0 dB, whatever it says; the
-    /// strip's fader and pan act on it, and the bus fader is the group level.
+    /// D326 (1.7.0): a subgroup is a label: a send into it plays as stored
+    /// (here pre-fader at −20 dB), the same as into a plain bus.
     #[test]
-    fn subgroup_sends_are_post_pan_at_0_db() {
+    fn subgroup_sends_play_as_stored() {
         let mut m = Mix::default();
         m.strips.push(Strip {
             fader_db: Db(-6.0206),
@@ -3253,9 +3276,6 @@ mod tests {
             tap: None,
         });
         assert_eq!(m.validate(1, 48), Ok(()));
-        let locked = m.all_sends();
-        assert_eq!(locked[0].tap, Tap::PostPan);
-        assert_eq!(locked[0].gain_db, Db(0.0));
         let slots = HashMap::from([("sub".to_string(), 0)]);
         let inputs = Inputs(vec![vec![vec![0.5; 48]]]);
         let level = |m: &Mix| {
@@ -3263,14 +3283,13 @@ mod tests {
             let mut c = compiler.compile(m, 48, 0, &slots, &HashMap::new());
             run(&mut c, &inputs, 1).0[&0][0][0]
         };
-        // 0.5, strip fader −6 dB, centred (−3 dB), bus fader −6 dB.
-        let h = std::f32::consts::FRAC_1_SQRT_2;
-        let want = 0.5 * 0.5 * h * 0.5;
-        let got = level(&m);
-        assert!((got - want).abs() < 1e-5, "{got} != {want}");
-        // Without the flag the send's own tap and level apply again.
+        let as_sub = level(&m);
         m.buses[0].subgroup = false;
-        assert!((level(&m) - want).abs() > 0.01);
+        assert_eq!(level(&m), as_sub, "the flag changes nothing");
+        // 0.5 pre-fader at −20 dB, centred mono into stereo (−3 dB), bus fader −6 dB.
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let want = 0.5 * 0.1 * h * 0.5;
+        assert!((as_sub - want).abs() < 1e-4, "{as_sub} != {want}");
     }
 
     fn limiter() -> Proc {

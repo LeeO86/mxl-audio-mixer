@@ -229,6 +229,8 @@ watch(
 );
 watch(adding, (k) => (consoleUi.add = k));
 const panelOpen = (p) => consoleUi.panel === p;
+// A small green dot in the toolbar while a MIDI controller is connected; a click opens the MIDI devices.
+const midiConnected = computed(() => midi.state === "ready" && midi.inputs.some((i) => i.state === "connected"));
 const closePanel = () => (consoleUi.panel = "");
 // The menu of an empty side (B6): a placeholder strip with its menu.
 const emptyMenu = ref(""); // "strip" or "bus"
@@ -264,6 +266,7 @@ function openEmpty(e, k) {
       <span>1 selected</span>
       <button class="btn small secondary" title="select nothing" @click="clearSelection">Clear</button>
     </div>
+    <button v-if="midiConnected" class="mididot" title="MIDI controller connected: open MIDI devices" aria-label="MIDI connected: open MIDI devices" data-midi-dot @click="consoleUi.panel = 'midi'"></button>
     <span class="spacer"></span>
     <div class="group">
       <label class="check" title="on: this browser shows the selection of the desk and other clients and shares its own; off: it keeps its own" data-follow-hardware

@@ -608,6 +608,7 @@ async fn create_strip(State(app): State<App>, bytes: axum::body::Bytes) -> Respo
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            auto_after_fader: true,
             preamp: Default::default(),
             patch_b: Vec::new(),
             input_set: Default::default(),
@@ -912,15 +913,6 @@ async fn put_send(
                 return Err(not_found(format!("bus {to} does not exist")));
             }
             let tap = m.default_tap(&from);
-            if m.is_subgroup(&to)
-                && (b.tap.as_ref().is_some_and(|t| *t != tap)
-                    || b.gain_db.is_some_and(|g| g != Db(0.0)))
-            {
-                return Err(bad(format!(
-                    "{to} is a subgroup: its sends are at 0 dB from {}",
-                    serde_json::to_value(&tap).unwrap_or_default()
-                )));
-            }
             if m.send(&from, &to).is_none() {
                 m.sends.push(Send {
                     from: from.clone(),

@@ -2698,3 +2698,14 @@ menu beside its button, A1), `CheckModal.vue` (the tick dialogs, A6, A7, A10–A
 | ID | Decision | Reason |
 | --- | --- | --- |
 | D325 | The strip and bus menus open beside their ⋮ button (replaces the dialog of D284); their sub-steps (copy, auto-mix, VCAs, mute groups) and the routing are dialogs. The rows of a strip have fixed heights (pan row, state row with the auto gain and the VCA names, name), a bus and a VCA keep the same rows empty. With post-pan sends into a surround bus the strip shows the surround button and its L/R pan moves into the surround dialog. The VCA and mute group settings (names, colours, recall-safe, remove) stay in the groups panel, opened by "Edit…" in the assign dialogs and by the VCA menu; the MIDI devices dialog by "MIDI devices…" in the menus. A tick dialog changes only what the operator changed (a "some of the selected" tick left alone stays as it is). | A1–A16; nothing the toolbar buttons gave is lost; the selection state stays as it is (owned by the shared-selection work of 1.7.0). |
+
+## 1.7.0: follow-ups (owner's answers of 2026-12-02)
+
+#### Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D326 | A `subgroup` is a label (replaces the C12 lock of D186 and the open point of D313): no lock at `Control::stage`, `all_sends` takes the sends as stored, a send PUT into a subgroup is no longer refused. No conversion at load: since C12 every stage stored the locked values, so a saved show already holds what was heard. The `group` operation writes its sends post-pan at 0 dB itself. | The owner: "Summe and Subgruppe behave the same". A rollback to 1.6 locks them again (1.6 code); noted in the README. |
+| D327 | The default auto gain after the fader is a per-strip flag `auto_after_fader`, set by `POST /api/v1/strips` (not by the API body, not by a load). The fader stage runs, then the auto node; the VAD and the automix's level still read before the fader (the fader stage's input), so a share does not follow the operator's fader (with the VAD after the fader the lab UI test's weight step stopped moving the shares). Not a `[fader, auto]` chain for new strips: a node added without a position goes to the chain's end, which would then be after the fader. | "New strips: automixer after the fader; old shows keep their order" without changing where new units land. A rollback drops the flag (the auto gain is before the fader again). |
+| D328 | The MIDI dot shows while Web MIDI is ready and at least one input port is `connected`; it is a button that opens the MIDI devices dialog. | The old toolbar button's green state (A13 removed the button). |
+
