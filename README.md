@@ -114,11 +114,15 @@ panner's position pad (spread: a bubble around the dot grows and drifts to the c
 band's gain reduction of a multiband or dynamic EQ; copy and paste of units (a
 unit's ⧉ puts it on the browser's clipboard; the clipboard bar pastes all or one,
 a unit's ⇩ takes the copied unit of its type); the signal flow below the chain
-(drag nodes to reorder, drag sends, a bus out and keys to another tap; direct outs
-and inserts are nodes there);
+(drag nodes to reorder, also past the fader; everything taken from the flow is a
+tap, an arrow down to a row of its own: direct outs, sends, a bus out, keys and the
+meter, dragged to another point; a direct out has its own path, where dropped units
+process only that output, and can sit before the trim or at the very end; its
+layout is the strip's or narrower, with a down-mix preset; the automixer block
+assigns its strip to an auto-mix and shows its gain reduction);
 the signal's format, changed after a confirming second
 press, with the nodes it would bypass named first and a flag on every node that
-cannot run on the format; a bus's own down-mix), **Routing** (the send matrix,
+cannot run on the format; a bus's down-mix preset), **Routing** (the send matrix,
 sources in rows, destination buses in columns: a click on an empty cell marks it
 yellow, a second click on it within 3 s sends at 0 dB; a send's tap (only those
 its source has), gain, mute, phase and block delay; a send from a mono or stereo
@@ -131,7 +135,7 @@ their patches, sends, mix-minus, monitor sources and output sources; draw from a
 strip or bus to a bus to send, click a send to edit it (its tap list offers only
 the taps its source has; from a mono or stereo source into 5.1 or wider its own
 surround pan (`pan`), else a mono or stereo strip's pan, from a wider
-source into a narrower bus that bus's down-mix), Delete removes it; draw from a
+source into a narrower bus that bus's down-mix preset), Delete removes it; draw from a
 strip, bus, monitor or input into a virtual output to feed it (Delete on the
 wire: silence); click an input to give it an alias and choose its MXL flow;
 double-click a strip or bus for its processing, a monitor for the control room;
@@ -160,8 +164,9 @@ that remember: those actions act at once, and re-made blocks start empty),
 **Snapshots** (take, recall with filters, recall-safe, crossfade; layouts; show
 history), **Meters** (the bridge on dBFS, true peak or PPM EBU, BBC, Nordic, DIN at
 an alignment level, phase correlation; loudness; spectrum and goniometer of any
-tap), **NMOS**, **Status**, **Settings** (mix settings with the down-mix, applied
-with a button; configuration, show export and import). Every client follows every
+tap), **NMOS**, **Status**, **Settings** (mix settings; the down-mix presets: named
+matrices from the reference rules, one of them the default, edited cell by cell and
+applied with a button; configuration, show export and import). Every client follows every
 change. Faders and pots take touch: drag,
 − and + (held: repeated), double-click resets; destructive actions want a second
 press within 3 s. The theme follows the system or is set light or dark (kept in
@@ -258,8 +263,8 @@ The control room (§10.1) is part of the show (`control_room`); who is soloed is
   `delay_ms`, a `chain` of processing nodes for EQ), a
   `calibration_spl` (dB SPL at 0 dB) for the SPL presets `reference_spl` (79, 82,
   85), and `publish`: an MXL flow with an NMOS sender "Monitor <name>" for physical
-  speakers, and its own `downmix` of its source (`null`: the mix's; the solo bus
-  is folded to stereo with the mix's down-mix). Every control ramps; at most 16
+  speakers, and its own down-mix preset `downmix_set` of its source (`null`: the
+  mix's default; the solo bus is folded to stereo with the default). Every control ramps; at most 16
   monitors.
 - **Bass management** (formats with an LFE channel), switched on and off per
   monitor: `bass_management` `{"enabled", "crossover_hz" (40–250), "lfe_gain_db"
@@ -738,43 +743,38 @@ an id gets `strip-<n>` or `bus-<n>`.
 - **Formats** (§4.1), channel order as SMPTE ST 2110-30: mono `M`; stereo `L R`;
   `3.0` `L R C`; `5.1` `L R C LFE Ls Rs`; `7.1` `L R C LFE Lss Rss Lrs Rrs`;
   `5.1.4` = 5.1 + `Ltf Rtf Ltr Rtr`; `7.1.4` = 7.1 + the same heights.
-- **Width mapping** (sends, monitors, solo and outputs): same channels map 1:1;
-  missing ones fold down with the **down-mix** (ITU-R BS.775 style): C → L + R at
-  `centre_db`; Ls → L at `surround_db` (or to Lss); Lss, Lrs → Ls, Ltf → L and
-  Ltr → Lrs (or Ls) at −3 dB; LFE → L + R at `lfe_db` (`"-inf"`: dropped);
-  stereo → mono with the stereo-to-mono sum; mono → C (3.0 and the surround
+- **Width mapping** (sends, monitors, solo, direct outs and outputs): same channels
+  map 1:1; stereo → mono with the stereo-to-mono sum; mono → C (3.0 and the surround
   formats) or L + R with the pan law (stereo); channels the source lacks stay
-  silent. `normalise` scales the whole matrix of a down-mix from 3.0 or wider into
-  fewer channels (the front channels too) by its largest row sum, so that no
-  output channel sums to more than unity.
-- **Down-mix settings** (1.6.0, C8; `settings.downmixes`): named matrices for every
-  pair of formats, `{"id", "name", "rules", "normalise", "matrices"}`. `rules`
-  `reference` (Adrian's `downmix.json`, `assets/downmix.json`: for each source
-  channel the first alternative whose channels the target has; 5.1's Ls / Rs are its
-  Lrs / Rrs, mono is C), `surround-to-side` or `surround-to-side-and-rear` (its
-  variants for the surrounds); `matrices` the edited pairs
-  `{"from", "to", "gains_db": [[...]]}` (rows the target's channels, columns the
-  source's; −60 … +10 dB or `"-inf"`). They apply where the target lacks a channel
-  of the source, not from mono or stereo into mono (the pan law, the mono sum).
-  `settings.downmix_set` picks the mix's (`null`: the parametric `downmix` below, as
-  1.5); a bus's or monitor's `downmix_set` its own (it wins over its `downmix`). A
-  new show starts with the reference set `reference` as the mix's; a show of 1.5
-  keeps the parametric one, so it sounds the same.
-  `GET /api/v1/downmix-matrix?set=<id>&from=<format>&to=<format>` (or `rules=`
-  without `set`) shows a pair: `rows`, `columns`, `gains_db`, `reference_db`,
-  `edited`, `applies`. `PATCH /api/v1/mix/settings` with `downmixes` replaces the
-  list (a bus or monitor whose set is gone uses the mix's again).
-- **Down-mix** (`downmix`: `{"centre_db", "surround_db", "lfe_db", "normalise"}`;
-  levels −40 … 0 dB, LFE −40 … +10 dB, or `"-inf"`): the mix's in its settings
-  (default −3, −3, `"-inf"`, `false`: the fixed down-mix of 1.3), and a bus's or a
-  monitor's own, for everything arriving there (`null`: the mix's), the sends a
-  mix-minus (N-1) bus mirrors included: they use the N-1 bus's down-mix. The solo
-  bus and published layouts use the mix's. A `downmix` in a PATCH replaces the
-  whole object (fields left out take their defaults). The mix's down-mix is left out of the
-  mix (and `mix.json`) while it is the default, so an unchanged mix loads in 1.3;
-  `GET /api/v1/mix/settings` always shows it. A change is not ramped: the
-  sends whose coefficients change fade out and in (10 ms, a brief dip), the others
-  are not touched. The UI asks for a second press.
+  silent; where the target lacks a channel of a wider source, the **down-mix
+  preset** (below) maps it.
+- **Down-mix presets** (1.7.0, C8; `settings.downmixes`): named matrices for every
+  pair of formats, `{"id", "name", "matrices"}`, starting from the reference rules
+  (Adrian's `downmix.json`, `assets/downmix.json`: for each source channel the first
+  alternative whose channels the target has; 5.1's Ls / Rs are its Lrs / Rrs, mono is
+  C); `matrices` the edited pairs `{"from", "to", "gains_db": [[...]]}` (rows the
+  target's channels, columns the source's; −60 … +10 dB or `"-inf"`). They apply
+  where the target lacks a channel of the source, not from mono or stereo into mono
+  (the pan law, the mono sum). `settings.downmix_set` is the default (always one);
+  a bus's, monitor's or direct out's `downmix_set` picks another (`null`: the
+  default), for everything arriving there (the sends a mix-minus bus mirrors
+  included); the solo bus and published layouts use the default. A new show starts
+  with the reference preset `reference` ("Reference") as the default.
+  `GET /api/v1/downmix-matrix?set=<id>&from=<format>&to=<format>` shows a pair:
+  `rows`, `columns`, `gains_db`, `reference_db`, `edited`, `applies`.
+  `PATCH /api/v1/mix/settings` with `downmixes` replaces the list (a bus or monitor
+  whose preset is gone uses the default again; the default gone: the first left).
+  A change is not ramped: the sends whose coefficients change fade out and in
+  (10 ms, a brief dip). **Older shows** load as presets that sound the same: a mix
+  without a default (its parametric levels `downmix`, `{"centre_db", "surround_db",
+  "lfe_db", "normalise"}`, a show of 1.5) gets them as a preset `parametric` ("BS.775"
+  for the defaults), made the default; a bus's or monitor's own `downmix` (without a
+  preset) one per distinct set of levels; a 1.6 preset with `rules`
+  `surround-to-side` (or `-and-rear`) or `normalise` gets every matrix stored, from
+  the reference rules without normalisation; a name with `downmix.json` gets
+  "Reference" instead. The levels stay in `mix.json` for a rollback to 1.5.1; a
+  `downmix` in a PATCH of the settings, a bus or a monitor is refused (400) since
+  1.7.0.
 - **Format change** (`PATCH` a strip's or bus's `format`): the chain stays; nodes
   that run on any width adapt, nodes that cannot (M/S / width off stereo) are
   bypassed, flagged in
@@ -785,7 +785,7 @@ an id gets `strip-<n>` or `bus-<n>`.
   what changed in `warnings`. The signal fades out and in.
 - **Mix settings:** `pan_law_db` 0, −3 (default), −4.5, −6; `mono_sum_db` −3
   (default) or −6; `loudness_target_lufs` (−23) and `loudness_tolerance_lu` (1);
-  `downmix`, `downmixes`, `downmix_set` (above).
+  `downmixes`, `downmix_set` (above).
 - **Tally:** `tally_index` and `afv` on strips (below, "Tally and
   audio-follows-video").
 - **Console:** `colour` (`#rrggbb`), `recall_safe`, `solo_safe` and `mute_safe`
@@ -1029,11 +1029,13 @@ change the node's structure. Dynamics detect on the largest level of all channel
 | `oscillator` | `waveform` `sine` \| `ebu-ident` (EBU R 49: the left channel off for 0.25 s every 3 s) \| `white` \| `pink` (noise, independent on every channel) \| `sweep` (logarithmic, `freq_hz` to `sweep_to_hz` in `sweep_s`, 0.1–600 s, repeated) \| `second-pulse` (the tone in the first 20 ms of every TAI second), `freq_hz`, `level_dbfs` (−100 … 0; peak, for noise RMS); replaces the signal (bypass: the input again) |
 | `auto` | no parameters: where the auto gain (auto-level, auto-mix and ducking, above) acts, at most one per chain, also after the fader (1.6.0, C6); bypass: none |
 | `fader` | no parameters (1.6.0, C3): where the fader, audio-follows-video and mute run; the nodes after it run post-fader. At most one per chain; without one the fader follows the chain. Bypass does nothing |
-| `direct-out` | strips only (1.6.0, C5): `format` (default: the strip's), `commit_samples` (default `MIXER_OUTPUT_COMMIT_SAMPLES`): publishes the strip at this point as an MXL flow and NMOS sender (output key: the strip for the node `out`, else `<strip>/<node>`; new ones are `out`, `out-2`, …); passes the signal on. Bypass writes silence |
+| `direct-out` | strips only (1.6.0, C5): `format` (default: the strip's; 1.7.0, C3: a new or changed one is not wider than the strip (400), a narrower one is down-mixed), `downmix_set` (1.7.0: its down-mix preset, default the mix's), `pre_trim` (1.7.0, C5: reads the strip before its trim and polarity, wherever the node sits), `commit_samples` (default `MIXER_OUTPUT_COMMIT_SAMPLES`): publishes the strip at this point as an MXL flow and NMOS sender (output key: the strip for the node `out`, else `<strip>/<node>`; new ones are `out`, `out-2`, …); passes the signal on. Bypass writes silence. Its own path (1.7.0, C4): the nodes with `"branch": "<its id>"` run, in chain order, on its signal only (not in the flow; no tap after them; only processing nodes); deleting it deletes them |
 | `insert` | 1.6.0, C4: `send_db`, `return_db` (−40 … +20), `return_input` (an input, from 1; `null`: none, the signal passes dry), `return_channel` (its first channel, default 1), `commit_samples`. The signal leaves as an MXL flow (output `<signal>/<node>`) at `send_db` and comes back on the input at `return_db`, which replaces it from here on (no delay compensation: the return is mixed in when it arrives). Meters `insert:<key>:send` and `insert:<key>:return` in `/api/v1/meters`; the round trip (send to return, cross-correlated on the meter thread, ≥ 0.5 normalised, up to 500 ms) in the output's `round_trip_ms` (`null` until measured). Bypass ramps to the dry signal; the send keeps going |
 | `width` | M/S / width, stereo only: `width_pct` 0–200 (0 mono, 100 unchanged, 200 double side), `input` and `output` `lr` \| `ms` (M = (L + R) / 2, S = (L − R) / 2; L = M + S, R = M − S); a gain matrix that ramps per sample, bypass ramps to the identity |
 | `surround-pan` | removed in 1.6.0: the surround panner is the strip's `surround` (above). A show of 1.5 with one loads: an active node becomes the strip's surround position (its `layout` is dropped, the panner pans into each surround bus in its own layout), a bypassed one goes; a logic `set-param` on it is removed with its wires (listed in `load_warnings`); a new one is refused (400) |
 
+Every node takes `branch` (1.7.0, C4): the id of a direct out of the same chain whose
+own path it runs on (`null` or left out: the flow).
 Ranges: thresholds −100 … 0 dB, attack 0–1000 ms, release 0–10 000 ms, makeup
 ±24 dB, a chain at most 32 nodes. A node that cannot run on its signal's format
 passes the signal through and is listed in the strip's or bus's
@@ -1051,7 +1053,9 @@ count as silence.
 
 `GET /api/v1/meters` gives, per strip (after its fader, before its mute: a muted
 strip still reads its level, also in `true_peak_dbtp{signal}`; logic Level and
-Above blocks read a muted strip as silent) and bus (its output) and channel: sample peak
+Above blocks read a muted strip as silent) and bus (its output) and channel, or where
+the signal's `meter_tap` says (1.7.0, C7: one of its taps in its own width, not a mono
+strip's post-pan; a tap whose node is gone falls back to the default): sample peak
 (since the last 40 ms update), peak hold (until cleared), true peak (4×
 oversampling), RMS (300 ms) and the PPM readings (IEC 60268-10 Type I: 5 ms
 integration, 20 dB in 1.7 s; Type II: 10 ms, 24 dB in 2.8 s; a steady 1 kHz tone
@@ -1177,11 +1181,11 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET /api/v1/config/export` | the show file: settings (for the record), inputs, mix, active connections |
 | `POST /api/v1/config/import` | restores the inputs, the mix and the connections (through IS-05); settings are not applied |
 | `GET /api/v1/mix` | the whole mix |
-| `GET`, `PATCH /api/v1/mix/settings` | `{"pan_law_db": …, "mono_sum_db": …, "loudness_target_lufs": …, "loudness_tolerance_lu": …, "downmix": …}` |
+| `GET`, `PATCH /api/v1/mix/settings` | `{"pan_law_db": …, "mono_sum_db": …, "loudness_target_lufs": …, "loudness_tolerance_lu": …, "downmixes": …, "downmix_set": …}` (GET also shows the stored parametric `downmix`) |
 | `GET`, `POST /api/v1/strips` | list (with `patch_state`), create (`format` required) |
-| `GET`, `PATCH`, `DELETE /api/v1/strips/<id>` | any strip field (`tally_index` and `afv` take `null` to clear; `surround` and `members` take `[]`), `ramp_ms`; a `format` change keeps the chain and sends (above; answer `warnings`); GET adds `chain_warnings`; delete removes its sends and references (above, "Mute groups") |
+| `GET`, `PATCH`, `DELETE /api/v1/strips/<id>` | any strip field (`tally_index`, `afv` and `meter_tap` take `null` to clear; `surround` and `members` take `[]`), `ramp_ms`; a `format` change keeps the chain and sends (above; answer `warnings`); GET adds `chain_warnings`; delete removes its sends and references (above, "Mute groups") |
 | `GET`, `POST /api/v1/buses` | list, create (`format` required) |
-| `GET`, `PATCH`, `DELETE /api/v1/buses/<id>` | `name`, `format` (as strips), `fader_db`, `mute`, `chain`, `loudness`, `compensate`, `colour` (`""` clears it), `recall_safe`, `type` (`main`, `subgroup`, `aux`, `matrix`, `minus`), `subgroup`, `downmix` (`null`: the mix's), `ramp_ms`; GET adds `chain_warnings`; delete removes its sends and output |
+| `GET`, `PATCH`, `DELETE /api/v1/buses/<id>` | `name`, `format` (as strips), `fader_db`, `mute`, `chain`, `loudness`, `compensate`, `colour` (`""` clears it), `recall_safe`, `type` (`main`, `subgroup`, `aux`, `matrix`, `minus`), `subgroup`, `downmix_set` (`null`: the default preset), `meter_tap` (`null`: its output), `ramp_ms`; GET adds `chain_warnings`; delete removes its sends and output |
 | `GET /api/v1/sends` | every send |
 | `GET`, `PUT`, `DELETE /api/v1/sends/<from>/<to>` | create or change: `tap`, `gain_db`, `mute`, `phase`, `ramp_ms`, `pan` (`{azimuth_deg, spread_pct, divergence_pct, lfe_db}`, as `surround-pan`; a mono or stereo source into a 5.1, 7.1, 5.1.4 or 7.1.4 bus is panned in the send, a post-pan send then reads the strip before its panner; ignored otherwise; `null` removes it; refused on a send with `block_delay`) |
 | `GET /api/v1/outputs`, `GET /api/v1/outputs/<signal>` | published outputs: format, channels, commit size, MXL flow id, NMOS sender id, blocks, commits, errors, commit lag |
@@ -1222,7 +1226,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET`, `POST /api/v1/logic-macros`, `GET`, `PUT`, `PATCH`, `DELETE /api/v1/logic-macros/<id>` | logic macros: `name`, `description`, `blocks`, `wires`; answers add `revision`, `ports` and `exposed` (the instance's ports) |
 | `POST /api/v1/logic-batch`, `POST /api/v1/logic-validate` | `{"graphs", "macros", "delete_graphs", "delete_macros"}` as one change (409 `conflicts` on a stale `revision`), or only checked (`{"issues"}`) |
 | `GET /api/v1/logic-blocks` | every logic block type: `label`, `category`, `params`, `inputs`, `outputs`, `remembers` |
-| `GET`, `POST /api/v1/monitors`, `GET`, `PATCH`, `DELETE /api/v1/monitors/<id>` | monitors (`format` required to create; every field, `downmix` (`null`: the mix's), `ramp_ms`) |
+| `GET`, `POST /api/v1/monitors`, `GET`, `PATCH`, `DELETE /api/v1/monitors/<id>` | monitors (`format` required to create; every field, `downmix_set` (`null`: the default preset), `ramp_ms`) |
 | `GET`, `DELETE /api/v1/solo`, `PUT`, `DELETE /api/v1/solo/<signal>` | who is soloed; solo a signal (`{"kind": "pfl" \| "afl"}`), end one or every solo |
 | `GET /api/v1/preview` | the preview: `mode` (`own`, `shared`), the built-in MediaMTX (`child`: running, pid, restarts, last exit), `whep_url` or `whep_port`, every stream (path, state, frames, connects, error, readers, last listen) |
 | `POST /api/v1/preview/<id>/listen` | someone listens to monitor `<id>` (repeat it at least every 10 s); answers `{"path", "whep_url", "whep_port"}` |

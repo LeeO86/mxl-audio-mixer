@@ -2599,7 +2599,67 @@ block); the model in `src/mix/model.rs` (`Strip.surround`, `members`, `unlinked`
 | D310 | The automatic delay covers the worst arrival lag of the last `MIXER_INPUT_DELAY_WINDOW_S` (300 s, per-second peaks) plus `MIXER_INPUT_DELAY_MARGIN_MS` (1 ms) and `MIXER_INPUT_DELAY_MARGIN_PCT` (20 %) of that lag above the read offset. Up at once when less than half the margin is left or a block was late; down when the window's worst stayed 1 ms lower for a hold time, at most once per hold time. Start-up: 5 s window and hold for 60 s, ended by a second late event or a lag that needs about the seeded delay. Replaces the short/recurring floors of D235/D236. | D-347: a replicated flow with a long tail (p50 11, p99 20, p99.9 25 ms) lost a block for every new spike above p99.9 + 1 ms (lab and simulation: about 30 per hour at 33 ms). The worst of 5 min with a margin that grows with the lag loses under one per hour at about +9 ms (curve in the 1.6.0 notes); a local input's worst is about its p99.9 and its margin about 1 ms, so its delay stays. |
 | D311 | `dsp_deadline_misses_total` counts the blocks skipped (silence), once each; how late the thread woke is a histogram of its own. The process takes a local memory policy at start (`MIXER_NUMA_LOCAL`). | A wake more than a block late always skips the next block, which was counted too: every stall counted twice (the "pairs" of the 1.5.0 lab). The mixer's block takes ≤ 1 ms of the 2 ms in the lab: misses are the DSP thread not run in time; the new metrics tell scheduling from work, preemptions and page faults. Automatic NUMA balancing gave the DSP thread 12 000 hinting faults and moved 79 of its pages in its first minutes; with the policy none. |
 | D312 | Outputs are strip inputs inside the mix (no MXL round trip, no extra delay); a virtual output as input reads its source channel for channel (a monitor cannot feed a strip: monitors come after every signal). Loops are refused, never delayed (the owner). An input routed to an own flow that carries it is refused: at the UI route, at an IS-05 activation (the handler rejects it: 500 with the reason) and at every later mix change (`Control::stage`). Channels of one strip that arrive with different latencies are delayed to the latest. A rollback to 1.5.1 saves such channels as `null` with `patch_exact` beside (1.5.1's untagged patch cannot be repaired). An insert (C4) send → outside device → return input is never refused: the return is an MXL input, no edge of the mix, and an insert send flow is no signal of the mix. | The owner wants every output available as an input "directly"; through MXL the 1.5.1 timestamps would make such a loop raise its own delay up to the maximum. |
+
+## 1.7.0: bus types, desk API, live UI (D1–D6)
+
+From the operators' feedback and the desk bridge's requests (scope of 2026-12-02, part D).
+
+#### Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
 | D313 | Bus `type` (1.7.0 D1) is one field, a label; routing is the same for all types. `subgroup` keeps its C12 lock (sends post-fader at 0 dB) and `subgroup: true` stays as an alias written beside the type; a mix-minus is driven by `minus`, not by the type. A bus without a type (a 1.6 show, a new bus) gets it at `Control::stage` from `subgroup` / `minus`. | The owner: "only a label … existing mix-minus behaviour stays"; keeping the subgroup lock leaves every old show and the `group` operation unchanged. Open: whether `subgroup` should drop its lock and be a pure label too. |
 | D314 | An EQ / dynamic-EQ band off (D2) is a smoothed value per band appended after the band parameters; the band's biquad coefficients are blended with identity by it (a convex mix stays stable), so switching follows the parameter ramp without a click and a band off passes the signal exactly. | A rebuilt node would reset its filter state (a click); the existing value indices stay as they were. |
 | D315 | The web UI patches pushed mixes and status into the shown objects (lists of objects matched by `id`), with a new top object so watchers of the whole mix still fire; local changes keep a copy of their request body. | D3: every push redrew every strip (the patch list's loop check per source), ~70 % of the main thread on a console-sized show, so pushes queued 0.5–4 s. |
 | D316 | The shared selection (D4) lives in the control state, not in the show (empty after a restart), and goes out on the events socket; "Web UI follows hardware" is per browser. Empty bank places (D5) are `null` in the show; for older versions a bank is saved without them and exact in `signals_exact`. The mic preamp (D6) is stored only, in the show and snapshots (trim class), written only when not 0 dB / off. | A selection is the operator's focus, not a show setting; older versions read no `null` in a page; the preamp has no device yet (later stageboxes via OSC / IS-12). |
+
+## 1.7.0: processing, taps, down-mix presets (C1–C8)
+
+From the operators' feedback (scope of 2026-12-02, part C): the automixer block's
+assignment and gain reduction, blocks moved past the fader in the flow, direct
+outs as taps with a path of their own (before the trim, at the end, a narrower
+layout with a preset), sends and the meter as taps, down-mix presets instead of
+the parametric down-mix.
+
+#### What exists
+
+- `src/mix/chain.rs`: `Proc.branch` (a direct out's path), `DirectOut`'s
+  `downmix_set` and `pre_trim`, `ProcKind::too_wide`, `ProcKind::is_flow`,
+  `chain::remove` (a direct out with its path); `validate` checks the paths.
+- `src/mix/compile.rs`: `Build::process` (one processing node, used by the flow and
+  the paths); `Build::chain` runs a direct out's path from its tap (or from the raw
+  input with `pre_trim`) and skips path nodes in the flow (their place keeps the
+  named taps' positions); `Endpoint.downmix_set`; the meter step reads
+  `Mix::meter_tap`.
+- `src/mix/model.rs`: `Strip.meter_tap`, `Bus.meter_tap`, `Mix::meter_tap`,
+  `fit_meter_taps` (in `Control::stage`), meter-tap validation; `check_tap`,
+  `taps` and `category_span` leave path nodes out; direct outs' presets are
+  checked.
+- `src/mix/downmix.rs`: `to_presets` (in `Control::stage`), the reference preset
+  named "Reference"; `src/mix/format.rs`: `width_matrix_f64`.
+- `src/mix/rollback.rs`: `chain_exact`; a pre-trim `out` as the 1.5 output at
+  `input`.
+- API: `meter_tap` on strips and buses; `downmix` (parametric) removed from the
+  settings, bus and monitor bodies; a direct out wider than its strip refused on
+  add and on a layout change; `downmix_set` of the settings is a string.
+- UI: `FlowView.vue` (taps, paths, the meter tap, moves as one chain PATCH),
+  `FlowNodeEditor.vue` (automixer block, direct out layout, preset, before the
+  trim), `DownmixPick.vue` (bus, monitor, send edit in the graph, direct out),
+  `DownmixSets.vue` (presets with a default), `nodes.js` (`LABELS`,
+  `downmixApplies`).
+- Tests: `compile.rs` (a direct out's path and pre-trim, its preset, the meter
+  tap), `downmix.rs` (older down-mixes become presets that sound the same for every
+  pair), `rollback.rs` (fixture with a path, pre-trim, preset, meter tap; checked
+  with 1.5.1), `processing.sh` (presets on MXL, a direct out's preset before and
+  after the trim), `web/tests/dsp17.mjs` in `tests/integration/ui.sh`.
+
+#### Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D317 | A direct out's path is a flat chain with `branch` on its nodes (not a nested chain): node ids, the node API, meters, logic `set-param` and copy/paste stay as they are. Only processing nodes go on a path; a path node is no tap and does not count for the named taps; the flow skips it at its place. Deleting a direct out (API, `PUT /outputs` with a tap, unpublish) deletes its path. | One more field instead of a second chain model; every place that addresses nodes by id keeps working. |
+| D318 | `pre_trim` is a flag of the direct out, not a new tap or position: the block reads the strip's raw input wherever it sits (the flow shows it in the gap before the trim; a move there sets the flag). | No change to the chain's positions or the taps; the input buffer exists for the `input` tap already. |
+| D319 | "Not wider than the source" (C3) is checked where a layout is set (chain add, a layout change), not in the mix's validation: a 1.6 show with a wider direct out loads and sounds as before (flagged in its block). A format change that narrows the strip below a direct out's explicit layout clears it (follows the strip); the 1.6 freeze of an unset layout only when it is not wider. | Old shows must load; a validation error would make them `mix.json.bad`. |
+| D320 | `meter_tap` is a plain tap on the strip or bus (`None`: the 1.6 point, after the fader and before the mute); it must have the signal's width, so the meter slot keeps its channel count; a dangling one is cleared in `stage` (no refusal of the node delete). A change rebuilds the plan (hashed in the structure). | The meter is a step like every other: any tap's buffer is there already. |
+| D321 | Down-mix presets only (C8): `to_presets` runs in `Control::stage` and turns the parametric levels of a mix without a preset, a bus's or monitor's own levels and 1.6 presets with other rules or normalisation into stored matrices for every pair where a preset applies (from the f64 width matrix; a cell of exactly 10^(−3/20) is stored one step below −3 dB, which reads back as 1/√2). The parametric levels stay in the file (1.5.1 reads them after a rollback) but are no longer accepted from the API; `rules` and `normalise` stay parseable. The default is always set; deleting it picks the first left. | "Old shows load and sound the same" (checked for every pair of formats in a test) with one way to down-mix; the rollback target keeps its levels. |
+| D322 | Moves in the flow view are one PATCH of the signal's `chain` (computed in the browser), not a move plus a node patch: a unit into or out of a path, a direct out to the input or past the fader (with a new fader node) is one plan change. | One fade, never an intermediate state that sounds wrong. |

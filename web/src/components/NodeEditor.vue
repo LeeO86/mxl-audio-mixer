@@ -88,7 +88,7 @@ function toggleOptional(field, on) {
 <template>
   <div class="editor">
     <EqCurve v-if="EQ.has(node.type)" :node="node" :active="shown" @select="active = $event" @bands="set" />
-    <FlowNodeEditor v-if="['fader', 'direct-out', 'insert'].includes(node.type)" :signal="signal" :node="node" />
+    <FlowNodeEditor v-if="['fader', 'direct-out', 'insert', 'auto'].includes(node.type)" :signal="signal" :node="node" />
     <div v-if="DYN.has(node.type)" class="row tight" style="align-items: flex-start">
       <DynCurve :node="node" :meter="meter" />
       <div class="grbar" style="flex-direction: column; align-items: flex-start">

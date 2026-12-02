@@ -275,12 +275,11 @@ struct SettingsBody {
     mono_sum_db: Option<crate::mix::format::MonoSum>,
     loudness_target_lufs: Option<f64>,
     loudness_tolerance_lu: Option<f64>,
-    downmix: Option<crate::mix::format::Downmix>,
-    /// The named down-mixes (C8), all of them.
+    /// The down-mix presets (C8), all of them. The parametric `downmix` of
+    /// 1.6 and older is refused since 1.7.0.
     downmixes: Option<Vec<crate::mix::downmix::DownmixSet>>,
-    /// The mix-wide one (`null`: the parametric `downmix`).
-    #[serde(default, deserialize_with = "present")]
-    downmix_set: Option<Option<String>>,
+    /// The default preset (C8, 1.7.0: always one).
+    downmix_set: Option<String>,
 }
 
 async fn patch_settings(State(app): State<App>, bytes: axum::body::Bytes) -> Response {
@@ -305,9 +304,6 @@ async fn patch_settings(State(app): State<App>, bytes: axum::body::Bytes) -> Res
                 }
                 m.settings.loudness_tolerance_lu = t;
             }
-            if let Some(d) = b.downmix {
-                m.settings.downmix = d;
-            }
             if let Some(d) = b.downmixes {
                 // A bus or monitor whose set is gone uses the mix's again.
                 let ids: Vec<String> = d.iter().map(|x| x.id.clone()).collect();
@@ -322,11 +318,18 @@ async fn patch_settings(State(app): State<App>, bytes: axum::body::Bytes) -> Res
                 for mon in &mut m.control_room.monitors {
                     gone(&mut mon.downmix_set);
                 }
-                gone(&mut m.settings.downmix_set);
                 m.settings.downmixes = d;
+                // The default one gone: the first left (none left: the stored
+                // parametric levels come back as a preset, C8).
+                if !ids
+                    .iter()
+                    .any(|i| Some(i) == m.settings.downmix_set.as_ref())
+                {
+                    m.settings.downmix_set = ids.first().cloned();
+                }
             }
             if let Some(d) = b.downmix_set {
-                m.settings.downmix_set = d;
+                m.settings.downmix_set = Some(d);
             }
             Ok(())
         })
@@ -444,6 +447,9 @@ pub(crate) struct StripBody {
     width: Option<f64>,
     chain: Option<Vec<Proc>>,
     loudness: Option<bool>,
+    /// Where the meter reads (`null`: the default point, C7).
+    #[serde(default, deserialize_with = "present")]
+    meter_tap: Option<Option<crate::mix::model::Tap>>,
     colour: Option<String>,
     recall_safe: Option<bool>,
     solo_safe: Option<bool>,
@@ -537,6 +543,9 @@ impl StripBody {
         if let Some(v) = self.loudness {
             s.loudness = v;
         }
+        if let Some(v) = self.meter_tap {
+            s.meter_tap = v;
+        }
         if let Some(v) = self.surround {
             s.surround = v;
         }
@@ -571,6 +580,7 @@ async fn create_strip(State(app): State<App>, bytes: axum::body::Bytes) -> Respo
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -677,6 +687,9 @@ pub(crate) struct BusBody {
     mute: Option<bool>,
     chain: Option<Vec<Proc>>,
     loudness: Option<bool>,
+    /// Where the meter reads (`null`: the bus's output, C7).
+    #[serde(default, deserialize_with = "present")]
+    meter_tap: Option<Option<crate::mix::model::Tap>>,
     compensate: Option<bool>,
     colour: Option<String>,
     recall_safe: Option<bool>,
@@ -691,10 +704,8 @@ pub(crate) struct BusBody {
     /// What the bus is for (D1, 1.7.0): main, subgroup, aux, matrix, minus.
     #[serde(rename = "type")]
     kind: Option<BusType>,
-    /// The bus's own down-mix (`null`: the mix's, D2).
-    #[serde(default, deserialize_with = "present")]
-    downmix: Option<Option<crate::mix::format::Downmix>>,
-    /// Its own named down-mix (`null`: none, C8).
+    /// Its down-mix preset (`null`: the mix's default, C8). The parametric
+    /// `downmix` of 1.6 and older is refused since 1.7.0.
     #[serde(default, deserialize_with = "present")]
     downmix_set: Option<Option<String>>,
     pub(crate) ramp_ms: Option<f64>,
@@ -718,9 +729,6 @@ impl BusBody {
             b.kind = Some(t);
             b.subgroup = t == BusType::Subgroup;
         }
-        if let Some(v) = self.downmix {
-            b.downmix = v;
-        }
         if let Some(v) = self.colour {
             b.colour = colour(v);
         }
@@ -738,6 +746,9 @@ impl BusBody {
         }
         if let Some(v) = self.loudness {
             b.loudness = v;
+        }
+        if let Some(v) = self.meter_tap {
+            b.meter_tap = v;
         }
         if let Some(v) = self.compensate {
             b.compensate = v;
@@ -773,6 +784,7 @@ async fn create_bus(State(app): State<App>, bytes: axum::body::Bytes) -> Respons
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,
@@ -1005,13 +1017,18 @@ async fn put_output(
             if let Some(s) = m.strips.iter_mut().find(|s| s.id == signal) {
                 let main = crate::mix::chain::MAIN_DIRECT_OUT;
                 if let (Some(p), None) = (s.chain.iter_mut().find(|p| p.id == main), &b.tap) {
-                    p.kind = crate::mix::chain::ProcKind::DirectOut {
-                        format: b.format,
-                        commit_samples: b.commit_samples,
-                    };
+                    if let crate::mix::chain::ProcKind::DirectOut {
+                        format,
+                        commit_samples,
+                        ..
+                    } = &mut p.kind
+                    {
+                        *format = b.format;
+                        *commit_samples = b.commit_samples;
+                    }
                     return Ok(());
                 }
-                s.chain.retain(|p| p.id != main);
+                crate::mix::chain::remove(&mut s.chain, main);
             }
             m.outputs.push(Output {
                 signal: signal.clone(),
@@ -1148,6 +1165,9 @@ async fn chain_add(
             // A strip still published by a pre-1.6 entry (input or post-pan tap)
             // has its key taken: its new direct outs start at `out-2`.
             let legacy = m.output(&id).is_some();
+            if let Some(why) = m.signal(&id).and_then(|(_, f)| node.kind.too_wide(f)) {
+                return Err(bad(why));
+            }
             let chain = chain_mut(m, kind, &id)?;
             node.id = given.clone().unwrap_or_else(|| {
                 let mut taken = chain.clone();
@@ -1209,6 +1229,7 @@ async fn chain_patch(
             return Err(bad("a node id cannot be changed"));
         }
         let errors = apply(&app, ramp, |m| {
+            let format = m.signal(&id).map(|(_, f)| f);
             let chain = chain_mut(m, kind, &id)?;
             let p = chain
                 .iter_mut()
@@ -1216,7 +1237,15 @@ async fn chain_patch(
                 .ok_or_else(|| not_found(format!("{id} has no node {node}")))?;
             let mut v = json!(p);
             merge(&mut v, patch);
-            *p = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
+            let next: Proc = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
+            // A direct out's new layout is not wider than the strip (C3); one
+            // kept from an older show stays as long as it is not changed.
+            if let Some(why) = format.and_then(|f| next.kind.too_wide(f)) {
+                if p.kind.too_wide(format.expect("checked")).as_ref() != Some(&why) {
+                    return Err(bad(why));
+                }
+            }
+            *p = next;
             Ok(())
         })
         .await?;
@@ -1236,7 +1265,7 @@ async fn chain_delete(
         apply(&app, crate::engine::FADE_SAMPLES, |m| {
             let chain = chain_mut(m, kind, &id)?;
             let before = chain.len();
-            chain.retain(|p| p.id != node);
+            crate::mix::chain::remove(chain, &node);
             if chain.len() == before {
                 return Err(not_found(format!("{id} has no node {node}")));
             }

@@ -296,13 +296,25 @@ pub enum ProcKind {
     /// A direct out (C5, 1.6.0): publishes the strip at this point of its flow
     /// as an MXL flow and NMOS sender ([`output_key`]); the signal passes on
     /// unchanged. Several per strip. Strips only (a bus has its bus out).
+    /// Since 1.7.0 (C3–C5) it is a tap with a path of its own: the nodes whose
+    /// `branch` names it run on that path only, and it can read the strip
+    /// before its trim (`pre_trim`).
     DirectOut {
-        /// Layout of the flow; `null`: the strip's format.
+        /// Layout of the flow; `null`: the strip's format. Not wider than the
+        /// strip's (C3, checked where it is set); a narrower one is down-mixed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         format: Option<super::format::Format>,
         /// Samples per MXL commit; `null`: `MIXER_OUTPUT_COMMIT_SAMPLES`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commit_samples: Option<u32>,
+        /// The down-mix preset into a narrower `format` (C3, C8); `null`: the
+        /// mix's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        downmix_set: Option<String>,
+        /// Read the strip before its trim and polarity (C5): its patched input.
+        /// The block's place in the chain then does not matter.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pre_trim: bool,
     },
     /// An insert (C4, 1.6.0): the signal goes out as an MXL flow the mixer
     /// writes (the send, [`output_key`]) and comes back on an input (the
@@ -426,6 +438,10 @@ pub struct Proc {
     pub id: String,
     #[serde(default)]
     pub bypass: bool,
+    /// The direct out (C4, 1.7.0) whose own path this node runs on, in chain
+    /// order after that direct out's tap; `None`: the signal's flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     #[serde(flatten)]
     pub kind: ProcKind,
 }
@@ -518,6 +534,32 @@ impl ProcKind {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Why a direct out's layout is refused on a strip of `format` (C3,
+    /// 1.7.0): it may not be wider (more channels); a narrower one is
+    /// down-mixed. Checked where a layout is set (the API), so a show of 1.6
+    /// with a wider one still loads and sounds as before.
+    pub fn too_wide(&self, format: super::format::Format) -> Option<String> {
+        match self {
+            Self::DirectOut {
+                format: Some(f), ..
+            } if f.channels() > format.channels() => Some(format!(
+                "a direct out is not wider than its strip: {} into {} (a narrower layout is down-mixed)",
+                super::compile::format_name(format),
+                super::compile::format_name(*f)
+            )),
+            _ => None,
+        }
+    }
+
+    /// A block of the flow (fader, automixer, direct out, insert), not
+    /// processing.
+    pub fn is_flow(&self) -> bool {
+        matches!(
+            self,
+            Self::Fader {} | Self::Auto {} | Self::DirectOut { .. } | Self::Insert { .. }
+        )
     }
 
     /// A node the compiler runs as a gain matrix (no processor state).
@@ -1043,7 +1085,9 @@ impl ProcKind {
             Self::DirectOut {
                 format,
                 commit_samples,
-            } => (format, commit_samples).hash(&mut h),
+                downmix_set,
+                pre_trim,
+            } => (format, commit_samples, downmix_set, pre_trim).hash(&mut h),
             Self::Insert {
                 return_input,
                 return_channel,
@@ -1091,6 +1135,22 @@ pub fn validate(chain: &[Proc]) -> Result<(), String> {
             .validate()
             .map_err(|e| format!("node {}: {e}", p.id))?;
     }
+    for p in chain {
+        let Some(b) = &p.branch else { continue };
+        let on = chain
+            .iter()
+            .any(|d| &d.id == b && matches!(d.kind, ProcKind::DirectOut { .. }));
+        if !on {
+            return Err(format!("node {}: branch {b} is no direct out here", p.id));
+        }
+        if p.kind.is_flow() {
+            return Err(format!(
+                "node {}: a {} cannot be on a direct out's path",
+                p.id,
+                p.kind.type_name()
+            ));
+        }
+    }
     if chain.iter().filter(|p| p.kind == ProcKind::Auto {}).count() > 1 {
         return Err("a chain has at most one auto node".into());
     }
@@ -1113,6 +1173,12 @@ pub fn validate(chain: &[Proc]) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Remove node `id` from `chain`, with the nodes on its path when it is a
+/// direct out (C4, 1.7.0).
+pub fn remove(chain: &mut Vec<Proc>, id: &str) {
+    chain.retain(|p| p.id != id && p.branch.as_deref() != Some(id));
 }
 
 /// A free node id `<type>-<n>` in `chain`.

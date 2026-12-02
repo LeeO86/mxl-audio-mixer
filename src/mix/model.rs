@@ -164,6 +164,10 @@ pub struct Strip {
     /// Measure loudness (§7) at the post-fader point.
     #[serde(default)]
     pub loudness: bool,
+    /// Where the console's meter reads (C7, 1.7.0); `None`: after the fader,
+    /// before the mute (A3). Left out of the JSON while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_tap: Option<Tap>,
     /// The strip's colour on the console, `#rrggbb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
@@ -348,6 +352,10 @@ pub struct Bus {
     pub chain: Vec<Proc>,
     #[serde(default)]
     pub loudness: bool,
+    /// Where the console's meter reads (C7, 1.7.0); `None`: the bus's output.
+    /// Left out of the JSON while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_tap: Option<Tap>,
     /// Delay compensation (§4.4): sends with less latency are delayed to the
     /// largest. Off for minimum-latency paths (talkback, IFB).
     #[serde(default = "yes")]
@@ -435,6 +443,7 @@ impl Strip {
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -477,6 +486,7 @@ impl Bus {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,
@@ -1280,6 +1290,13 @@ impl Mix {
         for m in &self.control_room.monitors {
             known(&format!("monitor {}", m.id), &m.downmix_set)?;
         }
+        for (id, chain) in self.chains() {
+            for p in chain {
+                if let ProcKind::DirectOut { downmix_set, .. } = &p.kind {
+                    known(&format!("{id}: direct out {}", p.id), downmix_set)?;
+                }
+            }
+        }
         for b in &self.buses {
             check_name(&b.name)?;
             check_fader(&format!("bus {}: fader_db", b.id), b.fader_db)?;
@@ -1411,7 +1428,56 @@ impl Mix {
             }
         }
         self.validate_virtual_outputs(inputs)?;
+        self.validate_meter_taps()
+    }
+
+    /// Where `id`'s meter reads (C7, 1.7.0), if not the default.
+    pub fn meter_tap(&self, id: &str) -> Option<&Tap> {
+        self.strip(id)
+            .and_then(|s| s.meter_tap.as_ref())
+            .or_else(|| self.bus(id).and_then(|b| b.meter_tap.as_ref()))
+    }
+
+    /// A meter tap is one of the signal's taps in the signal's own width (not a
+    /// mono strip's post-pan).
+    fn validate_meter_taps(&self) -> Result<(), String> {
+        for (id, _) in self.chains() {
+            let Some(tap) = self.meter_tap(id) else {
+                continue;
+            };
+            let at = |e: String| format!("{id}: meter_tap: {e}");
+            self.check_tap(id, tap).map_err(at)?;
+            if self.tap_format(id, tap) != self.signal(id).map(|s| s.1) {
+                return Err(at("the meter reads the signal in its own width".into()));
+            }
+        }
         Ok(())
+    }
+
+    /// Meter taps whose point is gone (a deleted node, a format change) read
+    /// the default point again (C7). Returns whether one changed.
+    pub fn fit_meter_taps(&mut self) -> bool {
+        let gone: Vec<String> = self
+            .chains()
+            .filter(|(id, _)| {
+                self.meter_tap(id).is_some_and(|t| {
+                    self.check_tap(id, t).is_err()
+                        || self.tap_format(id, t) != self.signal(id).map(|s| s.1)
+                })
+            })
+            .map(|(id, _)| id.to_string())
+            .collect();
+        for s in &mut self.strips {
+            if gone.contains(&s.id) {
+                s.meter_tap = None;
+            }
+        }
+        for b in &mut self.buses {
+            if gone.contains(&b.id) {
+                b.meter_tap = None;
+            }
+        }
+        !gone.is_empty()
     }
 
     /// Every output a chain publishes (C4, C5): the direct outs of the strips
@@ -1460,12 +1526,12 @@ impl Mix {
         };
         for s in &mut self.strips {
             if s.id == o.signal {
-                s.chain.retain(|p| p.id != o.node);
+                super::chain::remove(&mut s.chain, &o.node);
             }
         }
         for b in &mut self.buses {
             if b.id == o.signal {
-                b.chain.retain(|p| p.id != o.node);
+                super::chain::remove(&mut b.chain, &o.node);
             }
         }
         true
@@ -1525,6 +1591,7 @@ impl Mix {
                     Proc {
                         id: super::chain::next_id(&s.chain, &kind),
                         bypass: false,
+                        branch: None,
                         kind,
                     },
                 );
@@ -1535,6 +1602,7 @@ impl Mix {
                 s.chain.push(Proc {
                     id: super::chain::next_id(&s.chain, &kind),
                     bypass: false,
+                    branch: None,
                     kind,
                 });
                 at = s.chain.len();
@@ -1544,9 +1612,12 @@ impl Mix {
                 Proc {
                     id: super::chain::MAIN_DIRECT_OUT.into(),
                     bypass: false,
+                    branch: None,
                     kind: ProcKind::DirectOut {
                         format: o.format,
                         commit_samples: o.commit_samples,
+                        downmix_set: None,
+                        pre_trim: false,
                     },
                 },
             );
@@ -1652,6 +1723,7 @@ impl Mix {
             .chain(id)
             .unwrap_or_default()
             .iter()
+            .filter(|p| p.branch.is_none())
             .map(|p| Tap::After(p.id.clone()));
         TAP_NAMES
             .iter()
@@ -1729,13 +1801,15 @@ impl Mix {
                 Err(format!("bus {id} has no input or post-pan tap"))
             }
             (Some(_), Tap::After(node)) => {
-                if self
+                match self
                     .chain(id)
-                    .is_some_and(|c| c.iter().any(|p| &p.id == node))
+                    .and_then(|c| c.iter().find(|p| &p.id == node))
                 {
-                    Ok(())
-                } else {
-                    Err(format!("{id} has no node {node}"))
+                    Some(p) if p.branch.is_some() => Err(format!(
+                        "{id}: node {node} is on a direct out's path, not in the flow"
+                    )),
+                    Some(_) => Ok(()),
+                    None => Err(format!("{id} has no node {node}")),
                 }
             }
             _ => Ok(()),
@@ -1744,9 +1818,11 @@ impl Mix {
 
     /// The chain positions of a named tap: the index of the first node of
     /// `category` and one past the last (both 0 without such a node).
+    /// Nodes on a direct out's path (C4) do not count.
     pub fn category_span(chain: &[Proc], category: Category) -> (usize, usize) {
-        let first = chain.iter().position(|p| p.kind.category() == category);
-        let last = chain.iter().rposition(|p| p.kind.category() == category);
+        let of = |p: &Proc| p.branch.is_none() && p.kind.category() == category;
+        let first = chain.iter().position(of);
+        let last = chain.iter().rposition(of);
         match (first, last) {
             (Some(f), Some(l)) => (f, l + 1),
             _ => (0, 0),
@@ -2142,6 +2218,7 @@ pub(crate) mod tests {
             width: 1.0,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             colour: None,
             recall_safe: false,
             solo_safe: false,
@@ -2164,6 +2241,7 @@ pub(crate) mod tests {
             mute: false,
             chain: Vec::new(),
             loudness: false,
+            meter_tap: None,
             compensate: true,
             colour: None,
             recall_safe: false,

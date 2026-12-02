@@ -228,13 +228,23 @@ export const HEIGHT_LAYOUTS = new Set(["5.1.4", "7.1.4"]);
 export const PASS_BANDS = new Set(["high-pass", "low-pass"]);
 export const SLOPES = [12, 24, 36, 48];
 
-/** The mix's down-mix when the mix leaves it out (the default, ITU-R BS.775; D200). */
-export const DEFAULT_DOWNMIX = { centre_db: -3, surround_db: -3, lfe_db: "-inf", normalise: false };
-
 /** The channel formats (§4.1), for the format selector. */
 export const FORMATS = ["mono", "stereo", "3.0", "5.1", "7.1", "5.1.4", "7.1.4"];
 const CHANNELS = { mono: 1, stereo: 2, "3.0": 3, "5.1": 6, "7.1": 8, "5.1.4": 10, "7.1.4": 12 };
 export const channelsOf = (format) => CHANNELS[format] || 0;
+/** The channel labels of each format (as the server's Format::labels). */
+export const LABELS = {
+  mono: ["M"],
+  stereo: ["L", "R"],
+  "3.0": ["L", "R", "C"],
+  "5.1": ["L", "R", "C", "LFE", "Ls", "Rs"],
+  "7.1": ["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs"],
+  "5.1.4": ["L", "R", "C", "LFE", "Ls", "Rs", "Ltf", "Rtf", "Ltr", "Rtr"],
+  "7.1.4": ["L", "R", "C", "LFE", "Lss", "Rss", "Lrs", "Rrs", "Ltf", "Rtf", "Ltr", "Rtr"],
+};
+/** Whether a down-mix preset maps `from` into `to` (as the server's downmix::applies): the target lacks a
+ * channel of the source (not from mono, nor stereo into mono: the pan law and the mono sum do those). */
+export const downmixApplies = (from, to) => !!LABELS[from] && !!LABELS[to] && from !== "mono" && !(from === "stereo" && to === "mono") && LABELS[from].some((l) => !LABELS[to].includes(l));
 
 /** Why node `n` cannot run on a signal of `format` (a strip's when `strip`), or "" (as the server's
  * ProcKind::supports): such a node is kept, bypassed and flagged (C10). */

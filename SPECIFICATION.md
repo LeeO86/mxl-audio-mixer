@@ -369,6 +369,13 @@ rates other than 48 kHz, recording.
     the fader. Without one it acts just before the fader stage. The VAD reads at its
     input.
   - `direct-out` (C5): published here (§4.3); the signal passes on. Strips only.
+    Since 1.7.0 a tap with a path of its own (C4): the processing nodes whose
+    `branch` names it run, in chain order, on its signal only (not in the flow, no
+    tap after them; deleting it deletes them); with `pre_trim` it reads the strip
+    before its trim and polarity (C5). Its layout (C3) is the strip's or narrower,
+    down-mixed with its `downmix_set` or the default preset; a wider one is refused
+    where it is set (an older show keeps its own and sounds as before), and a strip
+    narrowed below it makes it follow the strip.
   - `insert` (C4): the signal leaves as a published MXL flow (the send, at its send
     level, metered) and comes back on a chosen input (the return: from a first
     channel, the signal's channel count, at its return level, metered), which replaces
@@ -388,7 +395,10 @@ rates other than 48 kHz, recording.
   bus out or virtual output takes any of them; the flow view sets them by drag.
   Before 1.6 these were the same points (nothing ran after the fader).
 - **Meter:** a strip's meter reads after its fader and before its mute (A3), also
-  with nodes after the fader; a bus's reads its output.
+  with nodes after the fader; a bus's reads its output. Since 1.7.0 (C7) a strip
+  or bus can have its own `meter_tap`: any of its taps in its own width (not a mono
+  strip's post-pan); one whose point is gone (a deleted node) reads at the default
+  again (`Control::stage`).
 - **Real time:** the blocks are gain steps, patches, meters and output steps of the
   plan like every other; nothing allocates on the DSP thread.
 - **Monitors** (§10.1) have no flow blocks: their chain refuses `fader`, `direct-out`
@@ -403,7 +413,10 @@ rates other than 48 kHz, recording.
   `tap_exact` back and drops the entry of `out` when it loads its own file; 1.5.1 drops what it
   does not know (also `tap_exact` and `patch_exact`) and saves `mix.json` at once, so
   back on 1.6 the mix is 1.5.1's form; the 1.6 show stays in `mix.json.newer`, which
-  1.6 names in a `load_warnings` note (copy it over `mix.json` to go back to it). In 1.5.1 such taps are approximate, units after the fader run before
+  1.6 names in a `load_warnings` note (copy it over `mix.json` to go back to it).
+  1.7.0: a chain with nodes on a direct out's path is written without them (1.5.1
+  would run them in the flow) and whole in `chain_exact` beside it, which 1.6 and
+  1.7 put back; a direct out before the trim is the 1.5 output at the input tap. In 1.5.1 such taps are approximate, units after the fader run before
   it, inserts pass dry, other direct outs and insert sends are gone, the down-mix
   settings fall back to the parametric down-mix. The rollback uses the saved `mix.json` (and
   the history); a 1.6 export file does not import into 1.5.x (its strict import
@@ -451,22 +464,31 @@ rates other than 48 kHz, recording.
   what sounds different (one `load_warnings` entry per converted strip, starting
   "1.5 show: "; a banner; `upgraded` in the import's answer).
 - **Width mapping:** mono→stereo (pan law selectable: −3 dB default, −4.5, −6, 0),
-  stereo→mono (sum −3 dB or −6 dB), up/down-mix for 5.1/7.1. The down-mix is
-  adjustable (ITU-R BS.775 style: centre, surround and LFE levels, normalisation):
-  a mix-wide default and an override per target bus or monitor.
-- **Down-mix settings (C8, 1.6.0):** several named settings, each a gain matrix for
-  every pair of formats, so they cover the largest bus format (7.1.4 and every
-  narrower one). The reference and default is the owner's `downmix.json`
-  (`assets/downmix.json`, kept verbatim): for each source channel an ordered list of
-  alternatives (target channels with gains); the first whose channels the target
-  has all is taken, a channel without one is dropped (5.1's Ls / Rs are its Lrs / Rrs,
-  mono is its C; −3 dB is 1/√2). A setting starts from its rules (`Downmix`, or with
-  `Downmix_Surround_To_Side` / `…_SideAndRear` for the surrounds) and keeps the pairs
-  edited in the matrix view. It applies where the target lacks a channel of the
-  source; mono sources and stereo into mono keep the pan law and the mono sum. The
-  mix, a bus or a monitor picks a setting; a show without one keeps the parametric
-  down-mix above (a 1.5 show sounds the same); a new show starts with the
-  reference.
+  stereo→mono (sum −3 dB or −6 dB), up/down-mix for 5.1/7.1. Since 1.7.0 every
+  down-mix is a named preset (below); until 1.6 it was adjustable as ITU-R BS.775
+  levels (centre, surround and LFE levels, normalisation), mix-wide and per target
+  bus or monitor.
+- **Down-mix presets (C8, 1.6.0; presets only since 1.7.0):** several named
+  presets, each a gain matrix for every pair of formats, so they cover the largest
+  bus format (7.1.4 and every narrower one). They start from the reference rules,
+  the owner's `downmix.json` (`assets/downmix.json`, kept verbatim): for each source
+  channel an ordered list of alternatives (target channels with gains); the first
+  whose channels the target has all is taken, a channel without one is dropped
+  (5.1's Ls / Rs are its Lrs / Rrs, mono is its C; −3 dB is 1/√2); the pairs edited
+  in the matrix view are stored. A preset applies wherever a format narrows and the
+  target lacks a channel of the source (sends into buses, direct outs, monitors,
+  published layouts); mono sources and stereo into mono keep the pan law and the
+  mono sum. One preset is the default (`settings.downmix_set`, always set); a bus,
+  a monitor or a direct out picks another or none (the default): a choice only, no
+  parameters there. A new show starts with "Reference". 1.7.0 converts what older
+  shows hold in `Control::stage` (every load and change path), sounding the same:
+  the parametric levels of a mix without a preset (a 1.5 show) become a preset made
+  the default, a bus's or monitor's own levels one preset per distinct set, a 1.6
+  preset with the surround-to-side rules or normalisation gets every matrix stored
+  (the options are gone), a name with "downmix.json" becomes "Reference". The
+  levels stay in the file for 1.5.1; a parametric `downmix` from the API is
+  refused. The stored matrices no longer follow a later change of the
+  stereo-to-mono sum (they did as parametric levels into mono).
 - **High-level operations** that generate the graph:
   - **Group:** selected strips → new subgroup bus with routing.
   - **N-1:** selected strips → N-1 bus per selected participant (each receives the sum
@@ -524,7 +546,8 @@ across multichannel signals, parameter smoothing.
   band for multiband and dynamic EQ: `band_reduction_db`), a leveler's gain
   (`leveler_gain_db`). A
   strip's meter reads after its fader and before its mute, so a muted strip still
-  shows its level (drawn grey); a bus's reads its output.
+  shows its level (drawn grey); a bus's reads its output; either can read at a
+  `meter_tap` of its own instead (1.7.0, C7, §5.1).
 - **Loudness** per configurable signal (outputs, buses, any monitor point):
   momentary, short-term, integrated, Loudness Range, max true peak, per ITU-R BS.1770
   and EBU R 128 (target −23 LUFS, tolerances configurable); start/stop/reset of
@@ -786,6 +809,18 @@ new ones:
   on a keyed node where its key comes from (sidechain in). Dragging a node moves it;
   dragging an endpoint sets its tap. They are the mix's sends, `outputs[].tap` and
   chain keys, so the graph view shows the same.
+- 1.7.0 (C1–C7): everything taken from the flow is a tap: an arrow down from the
+  gap where it is taken to a row of its own (direct outs, sends, the published
+  output, keys, the meter). A direct out's row is its path: units dropped there, or
+  added with its "+", run only for it; dragged back into the flow they leave it. A
+  direct out dragged into the gap before the trim reads the patched input, into the
+  last gap it sits after the fader. Blocks move past the fader (a fader node is
+  made when the fader follows the chain); the dashed fader and automixer are
+  dragged into place. A move is one change of the chain. The meter tap sets where
+  the console's meter reads (↺: the default). The automixer block assigns its strip
+  to an auto-mix and shows its gain reduction; a direct out's block offers the
+  strip's layout and the narrower ones, with a down-mix preset where one applies,
+  and "Before the trim".
 
 ### 12.3 Other views
 

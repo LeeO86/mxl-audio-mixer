@@ -96,9 +96,9 @@
     },
     {
       "commit_samples": null,
-      "format": null,
+      "format": "mono",
       "signal": "amb",
-      "tap": "pre-fader"
+      "tap": "input"
     }
   ],
   "schema": 16,
@@ -165,7 +165,7 @@
     "downmixes": [
       {
         "id": "reference",
-        "name": "downmix.json",
+        "name": "Reference",
         "normalise": false,
         "rules": "reference"
       }
@@ -243,8 +243,35 @@
           "chain": [
             {
               "bypass": false,
+              "downmix_set": "reference",
+              "format": "mono",
               "id": "out",
+              "pre_trim": true,
               "type": "direct-out"
+            }
+          ],
+          "chain_exact": [
+            {
+              "bypass": false,
+              "downmix_set": "reference",
+              "format": "mono",
+              "id": "out",
+              "pre_trim": true,
+              "type": "direct-out"
+            },
+            {
+              "bands": [
+                {
+                  "freq_hz": 500.0,
+                  "gain_db": 2.0,
+                  "q": 1.0,
+                  "type": "bell"
+                }
+              ],
+              "branch": "out",
+              "bypass": false,
+              "id": "eq-9",
+              "type": "eq"
             }
           ],
           "fader_db": 0.0,
@@ -647,8 +674,35 @@
       "chain": [
         {
           "bypass": false,
+          "downmix_set": "reference",
+          "format": "mono",
           "id": "out",
+          "pre_trim": true,
           "type": "direct-out"
+        }
+      ],
+      "chain_exact": [
+        {
+          "bypass": false,
+          "downmix_set": "reference",
+          "format": "mono",
+          "id": "out",
+          "pre_trim": true,
+          "type": "direct-out"
+        },
+        {
+          "bands": [
+            {
+              "freq_hz": 500.0,
+              "gain_db": 2.0,
+              "q": 1.0,
+              "type": "bell"
+            }
+          ],
+          "branch": "out",
+          "bypass": false,
+          "id": "eq-9",
+          "type": "eq"
         }
       ],
       "fader_db": 0.0,
@@ -663,6 +717,7 @@
           "mute": true
         }
       ],
+      "meter_tap": "pre-fader",
       "mute": false,
       "mute_safe": false,
       "name": "amb",

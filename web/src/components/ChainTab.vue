@@ -324,6 +324,8 @@ const position = computed(() => `${at.value + 1} of ${signals.value.length}`);
           <div class="nhead" :title="isOpen(n.id) ? 'click to close, drag to move' : 'click to open, drag to move'" @pointerdown="pointerDown($event, `node:${n.id}`, NODE_TYPES[n.type]?.label || n.type)" @click="headClick($event, n.id)">
             <span class="ntitle">{{ NODE_TYPES[n.type]?.label || n.type }}</span>
             <code>{{ n.id }}</code>
+            <span v-if="n.branch" class="state-tag" :title="`Runs only on the path of the direct out ${n.branch} (C4); drag it in the signal flow below to change that`" data-on-path>→ {{ n.branch }}</span>
+            <span v-if="n.type === 'direct-out' && n.pre_trim" class="state-tag" title="Reads the strip before its trim (C5)">before the trim</span>
             <span v-if="unsupported(n, sig.format, !isBus(sig.id))" class="state-tag bypass" :title="unsupported(n, sig.format, !isBus(sig.id))">⚠ not on {{ sig.format }}</span>
             <span v-if="DYNAMICS.has(n.type)" class="grbar"><span class="gr"><span :style="{ width: `${Math.min(100, ((meters[n.id]?.gain_reduction_db || 0) / 20) * 100)}%` }"></span></span></span>
             <span class="spacer"></span>
