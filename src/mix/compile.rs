@@ -597,8 +597,8 @@ impl Build<'_> {
     /// panner). With `stage` the fader stage runs where the chain's `fader`
     /// node is, or after the chain. With `auto` (the node key, format and chain
     /// hash of a signal with an auto gain) the gain goes where the chain's
-    /// `auto` node is, or just before the fader stage; the VAD reads at its
-    /// input. Direct outs and insert sends are collected as endpoints.
+    /// `auto` node is, or just before the fader stage (just after it with
+    /// `FaderStage::auto_after`); the VAD always reads at its input. Direct outs and insert sends are collected as endpoints.
     ///
     /// A node that cannot run on `format` (C10) passes the signal through, as
     /// does a surround panner (it acts at the strip's panner, D5); the M/S /
@@ -640,11 +640,10 @@ impl Build<'_> {
                 meter = Some(level);
                 *cur = out;
             }
-            // After the fader the gain acts there, but the VAD and the level the
-            // automix shares by still read before the fader: the sharing does not
-            // follow the operator's fader (D327).
+            // After the fader the VAD reads there too, at the auto gain's input:
+            // a closed fader has no voice to detect.
             if let (Some((key, format, sig)), true) = (default_auto, auto_after) {
-                *vad = Some(pre_fader.expect("set above").0);
+                *vad = Some(*cur);
                 *cur = b.auto_node(key, signal, *format, *sig, *cur);
             }
         };
@@ -3036,6 +3035,14 @@ mod tests {
         let mut c = compiler.compile(&after, 48, 0, &aux_slots, &HashMap::new());
         let out = run(&mut c, &inputs, 1);
         assert!((out.0[&4][0][0] - 0.5).abs() < 1e-6, "{}", out.0[&4][0][0]);
+        // Its VAD reads where the auto gain acts: after the −6 dB fader.
+        let mut taps = Taps::default();
+        c.plan.process(0, &inputs, &mut taps);
+        let v = taps.0[&5][0][0];
+        assert!(
+            (v - 0.5 * 0.501_187_2).abs() < 1e-6,
+            "the VAD reads after the fader: {v}"
+        );
         // An auto node first in the chain: the gain and the VAD tap move there,
         // before a +6 dB EQ.
         pre.strips[0].chain = vec![
