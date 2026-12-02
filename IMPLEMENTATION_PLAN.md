@@ -22,12 +22,13 @@ current so that work can resume after an interruption.
 | 1.5.0 operator feedback (console A1–A10, processing B1–B6, graph and virtual outputs C1–C7, logic D1–D4), Silero leak and loudness memory fixes, tolerant show loading | done (PRs 51–60), **released in 1.5.0** (2026-10-30; the tag commit is added after the tag); maintainers' lab run 2026-10-30 on `2710e38`/`2e710c8` (`docs/release-notes/1.5.0.md`) |
 | 1.6.0 operator feedback (console strip A1–A13, menus, selection and views B1–B11, processing and DSP C1–C8, outputs as inputs D1), remote-input dropouts and deadline misses (D2, D3; platform D-347) | done (PRs 66–71), **released in 1.6.0** (2026-11-06; tag `v1.6.0` = `508341e`); maintainers' lab run 2026-11-05 on `0efd0ca` (`docs/release-notes/1.6.0.md`) |
 | 1.7.0 operator feedback (console strip, menus and dialogs A1–A16, inputs, panner and A/B switching B1–B5, processing, taps and down-mix presets C1–C8, bus types, desk API and live UI D1–D6) and the owner's follow-ups | done (PRs 75–80), **released in 1.7.0** (2026-12-02; tag `v1.7.0` = `94cf959`); maintainers' lab run 2026-12-02 on `1dd5feb` (`docs/release-notes/1.7.0.md`) |
+| 1.7.1 web UI: a desk's fader moves show at once (the strips no longer redraw at the meter rate) | done (PR 83), **released in 1.7.1** (2026-12-02; the tag commit is added after the tag); lab run 2026-12-02 (`docs/release-notes/1.7.1.md`) |
 | M10 performance | measured at every release (the §16 load); linear-phase crossovers (X3) open |
 
 ## Resume
 
-- 1.7.0 is released (2026-12-02; tag `v1.7.0` = `94cf959`). Release notes and image digest:
-  `docs/release-notes/1.7.0.md`. Earlier: `docs/release-notes/`.
+- 1.7.1 is released (2026-12-02). Release notes: `docs/release-notes/1.7.1.md`;
+  its image digest is filled in after the tag build. Earlier: `docs/release-notes/`.
 - Environment: `docs/development.md`.
 
 ## Decisions

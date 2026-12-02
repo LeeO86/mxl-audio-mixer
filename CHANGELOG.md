@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 1.7.1
+## 1.7.1 (2026-12-02)
 
 - Fixed: a desk moving a fader showed late in the web UI (0.5–1 s on a console of 48 strips; the mixer itself followed at once). The strips redrew completely at every meter push (25 a second), which kept the browser so busy that the mix pushes queued. Now only the live parts redraw (the meter, gain reduction, voice dot and auto gain read the meters in small components of their own), and the meters, the status and the analyser are shown once per screen frame (the newest wins), so they cannot queue in front of a mix push. Lab, 48 strips with speech on every strip, a fader moved by API 50 times a second: shown after 141 ms median / 181 ms at most (1.7.0: 601 / 1109 ms). `web/tests/live17.mjs` checks such a stream.
 
