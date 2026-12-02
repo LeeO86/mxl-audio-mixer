@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::control::{fade_wait, Staged};
 use crate::mix::chain::Proc;
 use crate::mix::model::{
-    Afv, Bus, Db, Kind, Member, MixSettings, Output, Patch, Send, Strip, SurroundPos, Tap,
+    Afv, Bus, BusType, Db, Kind, Member, MixSettings, Output, Patch, Send, Strip, SurroundPos, Tap,
     DEFAULT_RAMP_MS, MAX_RAMP_MS,
 };
 use crate::mix::{Format, Mix};
@@ -438,6 +438,8 @@ pub(crate) struct StripBody {
     pub(crate) format: Option<Format>,
     patch: Option<Vec<Option<Patch>>>,
     trim_db: Option<f64>,
+    /// The mic preamp (D6), merged: `{"phantom": true}` keeps the gain.
+    preamp: Option<PreampBody>,
     polarity: Option<Vec<bool>>,
     fader_db: Option<Db>,
     mute: Option<bool>,
@@ -511,6 +513,15 @@ impl StripBody {
         if let Some(v) = self.trim_db {
             s.trim_db = v;
         }
+        if let Some(p) = self.preamp {
+            if let Some(g) = p.gain_db {
+                // Whole dB (D6); out of range is refused by the mix's check.
+                s.preamp.gain_db = g.round();
+            }
+            if let Some(v) = p.phantom {
+                s.preamp.phantom = v;
+            }
+        }
         if let Some(v) = self.polarity {
             s.polarity = v;
         }
@@ -579,6 +590,7 @@ async fn create_strip(State(app): State<App>, bytes: axum::body::Bytes) -> Respo
             surround: Vec::new(),
             members: Vec::new(),
             unlinked: false,
+            preamp: Default::default(),
         };
         b.apply(&mut s);
         let errors = apply(&app, 0, |m| {
@@ -660,6 +672,13 @@ async fn bus(State(app): State<App>, Path(id): Path<String>) -> Response {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct PreampBody {
+    gain_db: Option<f64>,
+    phantom: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct BusBody {
     pub(crate) id: Option<String>,
     name: Option<String>,
@@ -679,8 +698,12 @@ pub(crate) struct BusBody {
     /// A mix-minus (`null`: a plain bus again).
     #[serde(default, deserialize_with = "present")]
     minus: Option<Option<crate::mix::model::Minus>>,
-    /// Every send into it post-fader (post-pan) at 0 dB (C12).
+    /// Every send into it post-fader (post-pan) at 0 dB (C12): the same as
+    /// `"type": "subgroup"` (true) or `"main"` (false, from a subgroup).
     subgroup: Option<bool>,
+    /// What the bus is for (D1, 1.7.0): main, subgroup, aux, matrix, minus.
+    #[serde(rename = "type")]
+    kind: Option<BusType>,
     /// Its down-mix preset (`null`: the mix's default, C8). The parametric
     /// `downmix` of 1.6 and older is refused since 1.7.0.
     #[serde(default, deserialize_with = "present")]
@@ -698,6 +721,13 @@ impl BusBody {
         }
         if let Some(v) = self.subgroup {
             b.subgroup = v;
+            if v || b.kind == Some(BusType::Subgroup) {
+                b.kind = Some(if v { BusType::Subgroup } else { BusType::Main });
+            }
+        }
+        if let Some(t) = self.kind {
+            b.kind = Some(t);
+            b.subgroup = t == BusType::Subgroup;
         }
         if let Some(v) = self.colour {
             b.colour = colour(v);
@@ -762,6 +792,7 @@ async fn create_bus(State(app): State<App>, bytes: axum::body::Bytes) -> Respons
             mute_safe: false,
             minus: None,
             subgroup: false,
+            kind: None,
             downmix: None,
             downmix_set: None,
         };

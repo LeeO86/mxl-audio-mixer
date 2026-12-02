@@ -11,6 +11,12 @@
 - C7: the console's meter point per strip and bus (`meter_tap`, a tap in the signal's width; default after the fader before the mute, a bus's output), set by dragging the meter tap in the flow; a point that is gone falls back to the default.
 - C8: down-mix presets replace the parametric down-mix and the rules/normalise options: named matrices from the reference rules ("Reference", not "downmix.json"), one the default (`settings.downmix_set`, always set); a bus, monitor or direct out picks another one (a choice only). Older shows load as presets that sound the same (parametric levels, per-bus/monitor levels, "surrounds to sides" and normalised presets stored as matrices); a parametric `downmix` in a PATCH is refused (400).
 - Downgrade to 1.5.1 (unchanged): a chain with units on a direct out's path is saved without them, the whole chain beside it in `chain_exact` (1.6/1.7 put it back); a direct out before the trim is saved as the 1.5 output at the input tap; `meter_tap` and the direct out's new fields are dropped by 1.5.1.
+- D1: buses have a `type` (`main`, `subgroup`, `aux`, `matrix`, `minus`; default `main`): a label for the operator and a desk, set by API and in the bus settings, shown on the strip; routing is the same for all; a 1.6 show's subgroup and mix-minus buses get that type at load, `subgroup: true` still works.
+- D2: EQ and dynamic-EQ bands have `enabled` (default `true`, written only when `false`): an off band passes the signal and keeps its values, switched without a click; On/Off per band in the editor.
+- D3: the web UI shows changes from a desk or the API at once (was 0.5–2 s late on a console-sized show): pushed mixes are patched into the shown one and only what changed is drawn; measured by `web/tests/live17.mjs`.
+- D4: one shared selection per mix (`GET`/`PUT /api/v1/selection`, `{"type": "selection"}` events; not saved); the web UI follows it while "Web UI follows hardware" is on (default); "Clear" now selects nothing.
+- D5: empty places in a view's bank (`null`, or a text starting with ":") stay gaps on the console; a deleted signal leaves an empty place; "Empty" in the view editor, a new bank starts as empty places; saved for older versions without them (`signals_exact` beside).
+- D6: strips have `preamp` (`gain_db` 0–70, `phantom`): stored only (not applied, sent nowhere; later stageboxes via OSC / IS-12), in snapshots (trim class) and events; Mic and a lit +48V button on the input strip.
 
 ## 1.6.0 (2026-11-06)
 

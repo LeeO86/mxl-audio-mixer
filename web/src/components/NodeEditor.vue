@@ -152,17 +152,18 @@ function toggleOptional(field, on) {
         </button>
       </div>
       <div class="bandtabs" role="group" aria-label="Bands">
-        <button v-for="(b, i) in node.bands" :key="i" class="btn small" :class="i === shown ? '' : 'secondary'" :aria-pressed="i === shown" :aria-label="`Band ${i + 1}`" @click="active = i">{{ i + 1 }}</button>
+        <button v-for="(b, i) in node.bands" :key="i" class="btn small" :class="[i === shown ? '' : 'secondary', { bandoff: b.enabled === false }]" :aria-pressed="i === shown" :aria-label="`Band ${i + 1}`" @click="active = i">{{ i + 1 }}</button>
         <button v-if="node.bands.length < 8" class="btn small secondary" aria-label="Add a band" @click="addBand">+ Band</button>
       </div>
       <template v-for="(b, i) in node.bands" :key="i">
         <div v-if="i === shown" class="bandbox active">
           <h4>
             Band {{ i + 1 }}
-            <select v-if="node.type === 'eq'" :value="b.type" style="width: auto; margin-left: auto" :aria-label="`band ${i + 1} type`" @change="setBand(i, 'type', $event.target.value)">
+            <button class="btn small" :class="b.enabled === false ? 'secondary' : ''" style="margin-left: auto" :aria-pressed="b.enabled !== false" :aria-label="`band ${i + 1} on`" title="off: the band does nothing and keeps its values" @click="setBand(i, 'enabled', b.enabled === false)">{{ b.enabled === false ? "Off" : "On" }}</button>
+            <select v-if="node.type === 'eq'" :value="b.type" style="width: auto" :aria-label="`band ${i + 1} type`" @change="setBand(i, 'type', $event.target.value)">
               <option v-for="[v, l] in BAND_TYPES" :key="v" :value="v">{{ l }}</option>
             </select>
-            <button class="btn small secondary" :style="node.type === 'eq' ? '' : 'margin-left: auto'" :disabled="node.bands.length <= 1" :aria-label="`Remove band ${i + 1}`" @click="removeBand(i)">✕</button>
+            <button class="btn small secondary" :disabled="node.bands.length <= 1" :aria-label="`Remove band ${i + 1}`" @click="removeBand(i)">✕</button>
           </h4>
           <div class="params">
             <Pot label="Frequency" unit="Hz" :value="b.freq_hz" :min="10" :max="20000" :def="1000" :fine="0.02" :digits="0" log @change="(v) => setBand(i, 'freq_hz', v)" />
@@ -243,6 +244,10 @@ function toggleOptional(field, on) {
   top: 0;
   bottom: 0;
   background: var(--accent);
+}
+.bandoff {
+  text-decoration: line-through;
+  opacity: 0.6;
 }
 .bandgr {
   display: flex;

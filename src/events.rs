@@ -14,6 +14,8 @@
 //! - `{"type": "logic", "graph", "block", "action", "dry_run", "t_ms"}` for every
 //!   logic action and dry-run action (§11.2), with `"log": text` from a `log`
 //!   block;
+//! - `{"type": "selection", "signal": id | null}` on connect and at every change
+//!   of the shared selection (D4, `PUT /api/v1/selection`);
 //! - `{"type": "analysis", …}` with the meters, for clients that subscribed to it
 //!   (as `values` of `GET /api/v1/analysis`).
 //!
@@ -127,6 +129,10 @@ async fn run(mut socket: WebSocket, app: App) {
     let mut ticks = 0u64;
     let mut analysis = false;
     let mut logic = app.control().logic_events.subscribe();
+    let selected = app.control().selection_event();
+    if !send(&mut socket, &selected).await {
+        return;
+    }
     loop {
         tokio::select! {
             event = logic.recv() => match event {
