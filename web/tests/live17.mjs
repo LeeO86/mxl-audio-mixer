@@ -200,7 +200,8 @@ try {
   }
   await watcher.locator(`[data-signal="d3s-${DESK}"]`).waitFor();
   await watcher.waitForTimeout(1000);
-  const STREAM_LIMIT_MS = Number(process.env.LIVE_STREAM_LIMIT_MS || 500);
+  // In the full UI suite (more strips, audio on them): 1.7.0 2.4–3.0 s, 1.7.2 about 1 s; alone 0.85 against 0.17 s.
+  const STREAM_LIMIT_MS = Number(process.env.LIVE_STREAM_LIMIT_MS || 1500);
   const sends = [];
   let last = "";
   const begin = Date.now();

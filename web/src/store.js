@@ -531,11 +531,12 @@ function onMessage(m) {
   else if (m.type === "analysis") live.analysis = m;
 }
 
-// The meters, the status and the analyser come many times a second and only their newest counts: they are
-// kept and shown once per screen frame. Shown one by one, a busy browser queued them, and a desk's fader
-// moves (mix pushes) waited behind them for up to a second. Other messages are shown at once. A hidden
-// page draws no frames: there they are shown at once too.
-const FRAMED = new Set(["meters", "status", "analysis"]);
+// The meters and the analyser come 25 times a second and only their newest counts: they are kept and shown
+// once per screen frame. Shown one by one, a busy browser queued them, and a desk's fader moves (mix pushes)
+// waited behind them for up to a second. Other messages are shown at once. The status too (1.7.2): the UI
+// writes some of it at once (solo), and a status kept for the next frame was older than that and undid it.
+// A hidden page draws no frames: there everything is shown at once.
+const FRAMED = new Set(["meters", "analysis"]);
 let framed = null;
 function later(m) {
   if (!FRAMED.has(m.type) || document.hidden) return onMessage(m);

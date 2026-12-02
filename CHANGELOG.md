@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 1.7.2
+
+- Fixed (1.7.1): the status was shown once per screen frame like the meters, so a status that was older than a change the UI makes at once (solo) could undo it for a moment, and in the UI tests a value typed into the processing view and confirmed with Tab was sometimes lost. The status is shown at once again (as in 1.7.0); only the meters and the analyser wait for the frame. The desk speed of 1.7.1 stays (lab: 127 ms median, 171 ms at most). `live17.mjs`'s desk-stream limit is 1500 ms (the full UI suite is heavier: 1.7.0 2.4–3.0 s, 1.7.2 about 1 s).
+
 ## 1.7.1 (2026-12-02)
 
 - Fixed: a desk moving a fader showed late in the web UI (0.5–1 s on a console of 48 strips; the mixer itself followed at once). The strips redrew completely at every meter push (25 a second), which kept the browser so busy that the mix pushes queued. Now only the live parts redraw (the meter, gain reduction, voice dot and auto gain read the meters in small components of their own), and the meters, the status and the analyser are shown once per screen frame (the newest wins), so they cannot queue in front of a mix push. Lab, 48 strips with speech on every strip, a fader moved by API 50 times a second: shown after 141 ms median / 181 ms at most (1.7.0: 601 / 1109 ms). `web/tests/live17.mjs` checks such a stream.
