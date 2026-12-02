@@ -119,12 +119,18 @@ try {
     await until("surround → main edge", async () => (await page.locator('.vue-flow__edge[data-id="send:surround:main"]').count()) === 1);
     await edgeClick("send:surround:main");
     await page.locator("[data-send-edit] [data-send-downmix]").waitFor();
-    await page.locator("[data-send-downmix]").getByRole("button", { name: "Own down-mix" }).click();
-    await until("main has its own down-mix", async () => !!(await api("/api/v1/buses/main")).downmix);
+    const st = await api("/api/v1/mix/settings");
+    const other = st.downmixes.find((d) => d.id !== st.downmix_set);
+    const pick = page.locator("[data-send-downmix]").getByLabel("Bus down-mix preset");
+    await pick.waitFor();
+    if (other) {
+      await pick.selectOption(other.id);
+      await until("main has its own preset", async () => (await api("/api/v1/buses/main")).downmix_set === other.id);
+    }
     await page.screenshot({ path: `${out}/graph-c1-downmix.png` });
-    await send("PATCH", "/api/v1/buses/main", { downmix: null });
+    await send("PATCH", "/api/v1/buses/main", { downmix_set: null });
     await api("/api/v1/sends/surround/main", { method: "DELETE" });
-    pass("Graph: the 5.1 → stereo send edits the down-mix into main");
+    pass("Graph: the 5.1 → stereo send picks the down-mix preset into main");
   }
 
   // C2 and C3: click an input for its alias and flow.

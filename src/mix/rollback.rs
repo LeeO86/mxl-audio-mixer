@@ -15,9 +15,13 @@
 //!   be repaired, the whole mix would go to `mix.json.bad`), and the strip's
 //!   exact patch in `patch_exact` beside it.
 //!
+//! - a chain with nodes on a direct out's path (C4, 1.7.0) without them (1.5.1
+//!   would run them in the flow), the whole chain in `chain_exact` beside it; a
+//!   direct out `out` before the trim (C5) as the 1.5 output at `input`.
+//!
 //! [`restore`] undoes that on the JSON before it is parsed (load, history,
-//! import): `tap_exact` back into `tap`, `patch_exact` back into `patch`, the
-//! legacy entries of `out` dropped.
+//! import): `chain_exact` back into `chain`, `tap_exact` back into `tap`,
+//! `patch_exact` back into `patch`, the legacy entries of `out` dropped.
 //! In 1.5.1 a tap after the fader or a new node is approximate (the nodes after
 //! the fader run before it there); the other direct outs and insert sends are
 //! not published there.

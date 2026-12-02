@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — 1.7.0
+
+- C1: the automixer block assigns its strip to an auto-mix (or none) and shows the gain the automixer and ducking take off there.
+- C2: blocks are dragged in the signal flow also past the fader (a fader node is made when the fader follows the chain); the dashed fader and automixer are dragged into place there too.
+- C3: a direct out's layout is the strip's or narrower (a new or changed wider one is refused; an older show's stays and is flagged), down-mixed with the default preset or its own `downmix_set`; a strip narrowed below its direct outs' layout makes them follow it.
+- C4: in the signal flow a direct out is a tap with a row of its own; units dropped there (or added with its "+") run only on its path (`branch` on the node; no tap after them; deleting the direct out deletes them).
+- C5: a direct out can read before the trim (`pre_trim`, the gap before the trim in the flow) or sit at the very end after the fader.
+- C6: sends (and bus outs, keys) are drawn as taps in the same style: an arrow down from the point where they are taken.
+- C7: the console's meter point per strip and bus (`meter_tap`, a tap in the signal's width; default after the fader before the mute, a bus's output), set by dragging the meter tap in the flow; a point that is gone falls back to the default.
+- C8: down-mix presets replace the parametric down-mix and the rules/normalise options: named matrices from the reference rules ("Reference", not "downmix.json"), one the default (`settings.downmix_set`, always set); a bus, monitor or direct out picks another one (a choice only). Older shows load as presets that sound the same (parametric levels, per-bus/monitor levels, "surrounds to sides" and normalised presets stored as matrices); a parametric `downmix` in a PATCH is refused (400).
+- Downgrade to 1.5.1 (unchanged): a chain with units on a direct out's path is saved without them, the whole chain beside it in `chain_exact` (1.6/1.7 put it back); a direct out before the trim is saved as the 1.5 output at the input tap; `meter_tap` and the direct out's new fields are dropped by 1.5.1.
+
 ## 1.6.0 (2026-11-06)
 
 - **Behaviour change (A5–A7): the surround panner is no processing block any more but the strip's surround pan** (`surround` on the strip; the Panner block is gone from the add list, a new `surround-pan` node is refused with 400). It pans the strip's post-pan sends into 5.1, 7.1, 5.1.4 and 7.1.4 buses, each in that bus's own layout; every other bus, a direct out and an output get the strip's L/R pan (before: the panner's layout, down-mixed). Old shows load: an active panner node becomes the strip's surround pan (its layout is dropped, its L/R pan centred), a bypassed one is removed, a logic `set-param` on it is removed with its wires; wider strips' L/R pan (unused before) is centred. What that changes is listed per strip in `load_warnings` (entries starting "1.5 show: ": the buses that now get the L/R pan instead of the down-mix, a height lost in a bus without one, post-pan outputs that are stereo now) and in a banner; the show import answers it as `upgraded`. A mix saved by 1.6.0 carries `"schema": 16`, so this runs once. Downgrade: 1.5.x loads a 1.6 `mix.json` tolerantly without `schema`, `surround`, `members` and `unlinked` (the original kept as `mix.json.newer`): the strips pan L/R only and the member offsets are gone; its show import refuses a 1.6 show file.
