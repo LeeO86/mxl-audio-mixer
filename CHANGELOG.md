@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 1.7.0
+## 1.7.0 (2026-12-02)
 
 - A1: the strip and bus ⋮ menu opens next to its button again (to its left, to its right where there is no room), always inside the window.
 - A2: no auto-mix mark beside the gear any more (the auto-mix meter keeps the auto-mix's colour).
