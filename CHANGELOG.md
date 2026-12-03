@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.3 (2026-12-03)
 
 - A late input block is concealed instead of dropped to a held value. Before, a block that was not there at its read (the source late, beyond the automatic delay) held the last sample and faded it out over 10 ms, and the audio after it came back with a step: a short dropout with a click. Now the gap plays the last block read back and forth (reversed from its end, then forwards, so it joins without a jump) while the same 10 ms fade-out runs, and the next block cross-fades from it over 1 ms. A single late 2 ms block is barely audible; a longer gap still fades out. The counters are unchanged (`input_late_samples_total`, `input_missing_samples_total` count the concealed samples). The automatic delay is unchanged.
 

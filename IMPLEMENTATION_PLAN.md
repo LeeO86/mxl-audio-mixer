@@ -24,12 +24,13 @@ current so that work can resume after an interruption.
 | 1.7.0 operator feedback (console strip, menus and dialogs A1–A16, inputs, panner and A/B switching B1–B5, processing, taps and down-mix presets C1–C8, bus types, desk API and live UI D1–D6) and the owner's follow-ups | done (PRs 75–80), **released in 1.7.0** (2026-12-02; tag `v1.7.0` = `94cf959`); maintainers' lab run 2026-12-02 on `1dd5feb` (`docs/release-notes/1.7.0.md`) |
 | 1.7.1 web UI: a desk's fader moves show at once (the strips no longer redraw at the meter rate) | done (PR 83), **released in 1.7.1** (2026-12-02; tag `v1.7.1` = `d019935`); lab run 2026-12-02 (`docs/release-notes/1.7.1.md`) |
 | 1.7.2 web UI: the status is shown at once again (1.7.1 showed it once per frame and could undo a solo) | done (PR 86), **released in 1.7.2** (2026-12-02; tag `v1.7.2` = `9296f40`) (`docs/release-notes/1.7.2.md`) |
+| 1.7.3 DSP: a late input block is concealed (the last block back and forth under the fade, 1 ms cross-fade back) | done (PR 89), **released in 1.7.3** (2026-12-03) (`docs/release-notes/1.7.3.md`) |
 | M10 performance | measured at every release (the §16 load); linear-phase crossovers (X3) open |
 
 ## Resume
 
-- 1.7.2 is released (2026-12-02; tag `v1.7.2` = `9296f40`). Release notes and image digest:
-  `docs/release-notes/1.7.2.md`. Earlier: `docs/release-notes/`.
+- 1.7.3 is released (2026-12-03). Release notes and image digest:
+  `docs/release-notes/1.7.3.md`. Earlier: `docs/release-notes/`.
 - Environment: `docs/development.md`.
 
 ## Decisions
