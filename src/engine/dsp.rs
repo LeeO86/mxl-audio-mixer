@@ -35,8 +35,16 @@ struct Input {
     started: bool,
     /// Samples of the current block, channel-major.
     buffer: Vec<f32>,
-    /// Last sample of each channel, held while fading out over a gap.
+    /// Last sample of each channel, held while fading out over a gap of a
+    /// block too short to conceal.
     last: [f32; MAX_CHANNELS],
+    /// The last block read, channel-major, before its fade: a gap plays it
+    /// back and forth ([`Input::conceal`]).
+    prev: Vec<f32>,
+    /// The block being read, before its fade (becomes `prev`).
+    raw: Vec<f32>,
+    /// Samples concealed since the last block read; > 0 while in a gap.
+    concealed: usize,
     arrival: ArrivalTracker,
 }
 
@@ -53,8 +61,21 @@ impl Input {
             started: false,
             buffer: vec![0.0; MAX_CHANNELS * block],
             last: [0.0; MAX_CHANNELS],
+            prev: vec![0.0; MAX_CHANNELS * block],
+            raw: vec![0.0; MAX_CHANNELS * block],
+            concealed: 0,
             arrival: ArrivalTracker::new(lag_window_blocks, block_samples),
         }
+    }
+
+    /// Sample `n` of a gap in channel `ch`: the last block read played
+    /// backwards from its end, then forwards, and so on. Each turn repeats the
+    /// sample next to the one before, so the gap joins the audio without a
+    /// jump (unlike holding the last sample, whose step clicks).
+    fn conceal(&self, ch: usize, block: usize, n: usize) -> f32 {
+        let edge = block - 1;
+        let m = (n + 1) % (2 * edge);
+        self.prev[ch * block + edge.abs_diff(m)]
     }
 
     /// Silent: no reader and the fade-out is over.
@@ -907,10 +928,26 @@ fn note_missing(c: &super::InputCounters, samples: u64, error: MxlError) {
     }
 }
 
-/// Fade in after a gap or a (re)start, fade out over a gap (holding the last
-/// sample) and around a delay change, so nothing clicks.
+/// Samples over which the audio after a concealed gap takes over from the
+/// concealment (1 ms at 48 kHz).
+const CONCEAL_XFADE: usize = 48;
+
+/// Fade in after a gap or a (re)start, fade out over a gap and around a delay
+/// change, so nothing clicks. A gap (a late block) is filled with the last
+/// block played back and forth while the fade-out runs (10 ms), and the next
+/// block read cross-fades from it: a single late 2 ms block is barely audible.
 fn apply_fades(input: &mut Input, block: usize, c: &super::InputCounters, have_data: bool) {
     let channels = input.channels;
+    let conceal = !have_data && block >= 2;
+    // After a concealed gap, the first samples blend from the concealment.
+    let xfade = if have_data && input.concealed > 0 {
+        CONCEAL_XFADE.min(block)
+    } else {
+        0
+    };
+    if have_data {
+        input.raw[..channels * block].copy_from_slice(&input.buffer[..channels * block]);
+    }
     if !have_data && input.fading >= 0 && input.gain > 0.0 {
         input.fading = -1;
     }
@@ -938,20 +975,30 @@ fn apply_fades(input: &mut Input, block: usize, c: &super::InputCounters, have_d
             _ => {}
         }
         for ch in 0..channels {
-            let s = &mut input.buffer[ch * block + k];
-            if have_data {
-                input.last[ch] = *s;
-                *s *= input.gain;
-            } else {
-                *s = input.last[ch] * input.gain;
+            let mut v = input.buffer[ch * block + k];
+            if have_data && k < xfade {
+                let t = (k + 1) as f32 / (xfade + 1) as f32;
+                v = v * t + input.conceal(ch, block, input.concealed + k) * (1.0 - t);
+            } else if conceal {
+                v = input.conceal(ch, block, input.concealed + k);
+            } else if !have_data {
+                v = input.last[ch];
             }
+            input.last[ch] = v;
+            input.buffer[ch * block + k] = v * input.gain;
         }
+    }
+    if have_data {
+        std::mem::swap(&mut input.prev, &mut input.raw);
+        input.concealed = 0;
+    } else if conceal {
+        input.concealed += block;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{note_missing, ArrivalTracker};
+    use super::{apply_fades, note_missing, ArrivalTracker, Input};
     use crate::engine::InputCounters;
     use mxl::Error as MxlError;
     use std::sync::atomic::Ordering;
@@ -964,6 +1011,62 @@ mod tests {
             c.late_samples.load(Ordering::Relaxed),
             c.overrun_samples.load(Ordering::Relaxed),
         )
+    }
+
+    /// A 1 kHz sine at 0.5 through `apply_fades` at full gain, block by block;
+    /// `false` in `have` is a late block. Returns the output.
+    fn through_fades(have: &[bool]) -> Vec<f32> {
+        let block = 96;
+        let mut input = Input::new(block, 76, 96);
+        input.channels = 1;
+        input.gain = 1.0;
+        input.fading = 0;
+        let c = InputCounters::default();
+        let mut out = Vec::new();
+        for (n, &ok) in have.iter().enumerate() {
+            if ok {
+                for k in 0..block {
+                    let t = (n * block + k) as f32 / 48_000.0;
+                    input.buffer[k] = 0.5 * (std::f32::consts::TAU * 1000.0 * t).sin();
+                }
+            }
+            apply_fades(&mut input, block, &c, ok);
+            out.extend_from_slice(&input.buffer[..block]);
+        }
+        out
+    }
+
+    fn largest_step(x: &[f32]) -> f32 {
+        x.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_late_block_is_concealed_without_a_jump() {
+        // The sine itself moves at most 0.5 · 2π · 1000 / 48000 ≈ 0.065 per sample.
+        let out = through_fades(&[true, true, false, true, true]);
+        assert!(largest_step(&out) < 0.1, "step {}", largest_step(&out));
+        // The gap carries the audio on (holding the last sample would be flat).
+        let gap = &out[192..288];
+        assert!(gap.iter().map(|v| v * v).sum::<f32>() / 96.0 > 0.05);
+        // Several late blocks in a row: still no jump, and the fade-out (10 ms)
+        // brings the level down.
+        let out = through_fades(&[
+            true, true, false, false, false, false, false, false, true, true,
+        ]);
+        assert!(largest_step(&out) < 0.1, "step {}", largest_step(&out));
+        let last_gap = &out[7 * 96..8 * 96];
+        assert!(last_gap.iter().all(|v| v.abs() < 0.2));
+    }
+
+    #[test]
+    fn concealment_reflects_the_last_block() {
+        let mut input = Input::new(4, 76, 4);
+        input.prev[..4].copy_from_slice(&[0.0, 1.0, 2.0, 3.0]);
+        let seq: Vec<f32> = (0..8).map(|n| input.conceal(0, 4, n)).collect();
+        // After the block's last sample (3): 2 1 0 1 2 3 2 1.
+        assert_eq!(seq, [2.0, 1.0, 0.0, 1.0, 2.0, 3.0, 2.0, 1.0]);
     }
 
     #[test]

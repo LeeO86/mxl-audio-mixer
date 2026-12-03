@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A late input block is concealed instead of dropped to a held value. Before, a block that was not there at its read (the source late, beyond the automatic delay) held the last sample and faded it out over 10 ms, and the audio after it came back with a step: a short dropout with a click. Now the gap plays the last block read back and forth (reversed from its end, then forwards, so it joins without a jump) while the same 10 ms fade-out runs, and the next block cross-fades from it over 1 ms. A single late 2 ms block is barely audible; a longer gap still fades out. The counters are unchanged (`input_late_samples_total`, `input_missing_samples_total` count the concealed samples). The automatic delay is unchanged.
+
 ## 1.7.2 (2026-12-02)
 
 - Fixed (1.7.1): the status was shown once per screen frame like the meters, so a status that was older than a change the UI makes at once (solo) could undo it for a moment, and in the UI tests a value typed into the processing view and confirmed with Tab was sometimes lost. The status is shown at once again (as in 1.7.0); only the meters and the analyser wait for the frame. The desk speed of 1.7.1 stays (lab: 127 ms median, 171 ms at most). `live17.mjs`'s desk-stream limit is 1500 ms (the full UI suite is heavier: 1.7.0 2.4–3.0 s, 1.7.2 about 1 s).

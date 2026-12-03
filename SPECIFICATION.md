@@ -219,7 +219,10 @@ rates other than 48 kHz, recording.
   Inputs with the same extra delay are therefore time-aligned on the TAI timeline;
   inputs with different extra delays are read that much apart (1.5.1 note: the
   outputs take their inputs' timestamps, §4.4). Late or missing samples
-  are counted and replaced by silence with a short fade (no clicks).
+  are counted and concealed: the last block read is played back and forth (reversed
+  from its end, so it joins without a jump) while a 10 ms fade-out runs, and the next
+  block cross-fades from it over 1 ms (1.7.3; before, the last sample was held and
+  faded out). A long gap ends in silence.
   - **`auto` is the default for `input_extra_delay`.** The mixer measures each input's
     **arrival lag**: how far the flow's head index trails the end of each read block
     (every block, also those without a commit: a writer that commits in batches is
