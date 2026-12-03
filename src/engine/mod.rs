@@ -187,7 +187,7 @@ pub struct InputCounters {
     pub late_samples: AtomicU64,
     /// Samples the ring had already overwritten (too late): the reader fell behind.
     pub overrun_samples: AtomicU64,
-    /// Samples replaced by silence after the input had started (late source, ring overrun, other errors).
+    /// Samples concealed (a fade over the last block, then silence) after the input had started (late source, ring overrun, other errors).
     pub missing_samples: AtomicU64,
     /// The extra delay the DSP thread currently applies, in samples.
     pub delay_samples: AtomicU32,
