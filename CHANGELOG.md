@@ -4,6 +4,7 @@
 - New metric `mxl_audio_mixer_build_info{version,mxl_revision}`.
 - An output domain that already has another id is logged as an error (it was a warning); it is still kept.
 - `docs/contract-conformance.md`: how the mixer meets the media function contract. The README names the state files and the shared memory of the outputs.
+- State files are synced to the disk before they replace the old ones: a power loss no longer can leave an empty file.
 - New test `tests/integration/replaced.sh`: a source flow that pauses, goes away or is replaced under the same flow id.
 - A tag now also makes the GitHub release, with this file's section, the image digest and the deploy manifest. A release tag that is already in the registry is refused.
 

@@ -5,7 +5,7 @@ how this function meets them. Status: met, gap, not applicable. Evidence names t
 (`*.sh` in `tests/integration`), the file or the README section. "Checked on the image"
 is a check by hand on the 1.7.3 image, not a test in CI.
 
-136 met, 22 gaps, 20 not applicable. The PLT ids are duties of the platform.
+138 met, 20 gaps, 20 not applicable. The PLT ids are duties of the platform.
 
 | Id | Status | Evidence, or what is missing |
 | --- | --- | --- |
@@ -96,13 +96,13 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | STA-2 | gap | No library, no recordings. Two generated files are in the state directory: `mediamtx.yml` and `input-delays.json` (README "State files") |
 | STA-3 | met | README "State files" |
 | STA-4 | met | `lifecycle.sh` |
-| STA-5 | gap | Written to a temporary file and renamed, but not synced: after a power loss the last file can be empty |
+| STA-5 | met | Temporary file, sync, rename: `src/state.rs` |
 | STA-6 | met | No addresses, ports or paths in the state. Connections name domain and flow ids |
 | STA-7 | met | README "The mix" (`mix.json.newer`); unit tests in `src/control.rs` |
 | STA-8 | not applicable | No library |
 | STA-9 | not applicable | No library |
 | STA-10 | not applicable | No uploads of media |
-| STA-11 | gap | A failed write is logged and the old file stays; not tested with a full volume |
+| STA-11 | met | Checked by hand with a full volume: the old `mix.json` stays, the error is logged, the mixer goes on |
 | STA-12 | met | A mixer plays nothing by itself; the saved mix is on air again after a restart, as intended for a mixer |
 | STA-13 | met | The link token is never stored |
 | EXP-1 | met | `GET /api/v1/config/export` |
