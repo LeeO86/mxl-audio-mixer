@@ -22,17 +22,17 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | CFG-7 | met | `MIXER_LINK_TOKEN` is shown as `set`; webhook URLs are logged without credentials |
 | CFG-8 | met | Starts without a network. The built-in preview, NMOS and webhooks are the only connections it makes |
 | CFG-9 | met | Identity, addresses and ports are never read from the state directory |
-| MXL-1 | gap | Mirrors and later domains are found (`inputs.sh`). Of two directories with the same domain id only the first by name is used (`domain::scan`) |
+| MXL-1 | met | `inputs.sh`; the same domain id in two directories: `replaced.sh` |
 | MXL-2 | met | `lifecycle.sh` |
 | MXL-3 | met | Logged as an error, not overwritten and not removed: `lifecycle.sh` |
-| MXL-4 | met | Writes only in `MXL_OUTPUT_DOMAIN_DIR` |
+| MXL-4 | gap | Writes only in `MXL_OUTPUT_DOMAIN_DIR`. If that directory has another domain id, it logs an error, writes there all the same and announces that id; it removes nothing there |
 | MXL-5 | met | `lifecycle.sh` (checksum before and after) |
 | MXL-6 | met | Runs in containers without a shared IPC namespace |
 | MXL-7 | met | `audio/float32`, 48 kHz |
 | MXL-8 | gap | A published output whose `format` is changed, and a virtual output with another format in `MIXER_OUTPUTS`, keep their flow id (and sender id) |
 | MXL-9 | met | `MXL_HISTORY_DURATION_NS`, 200 ms |
 | MXL-10 | met | README "Shared memory" |
-| MXL-11 | met | `src/mxlio/writer.rs` |
+| MXL-11 | met | The hint is the commit size of the output, and a commit never has more samples: `src/mxlio/writer.rs`, `commit()` in `src/engine/dsp.rs` |
 | MXL-12 | met | `replaced.sh`, `inputs.sh` |
 | MXL-13 | met | `input_late_samples_total`, `input_missing_samples_total`, `input_reopens_total`; `inputs.sh` |
 | MXL-14 | met | `MIXER_READ_OFFSET` and the extra delay per input |
@@ -87,7 +87,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | HLT-5 | met | The web server starts after everything else is loaded; no long jobs at the start |
 | HLT-6 | met | `lifecycle.sh`, `replaced.sh`; README "Ports and exit codes" |
 | SHD-1 | met | `lifecycle.sh` |
-| SHD-2 | met | `lifecycle.sh` |
+| SHD-2 | met | `lifecycle.sh`; unit test in `src/mxlio/domain.rs` |
 | SHD-3 | met | The built-in MediaMTX is stopped with the mixer |
 | SHD-4 | met | Checked on the image: 9.8 s with a registry that does not answer (timeout 10 s), 1.2 s with one that is gone |
 | SHD-5 | met | Checked on the image: SIGKILL, then a start. A virtual output whose format changed at the same time is a gap (see MXL-8) |

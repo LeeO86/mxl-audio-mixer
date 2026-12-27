@@ -486,7 +486,7 @@ token.
 | `MXL_OUTPUT_DOMAIN_DIR` | <scan path>/mixer-<first 8 hex of the domain id> | The mixer's own output domain, a directory directly below the scan path (else exit 78). Created if missing; the only directory MXL_CLEANUP_ON_EXIT removes. |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (an error in the log), never overwritten. |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | history_duration written into a new output domain. |
-| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not a pre-existing domain whose id was kept). |
+| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not one that has another domain id or a domain inside). |
 | `SHUTDOWN_TIMEOUT_S` | 10 | Time for the SIGTERM sequence (1–120). |
 | `MIXER_CONFIG_FILE` | unset | JSON file with any of these settings (environment wins). |
 | `MIXER_STATE_DIR` | /config | Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. |
@@ -499,7 +499,7 @@ token.
 | `MIXER_OUTPUT_COMMIT_SAMPLES` | one block | Samples per MXL commit of an output (a multiple of the block size). |
 | `MIXER_RT_PRIORITY` | off | SCHED_FIFO priority of the DSP thread, 1–49 (needs CAP_SYS_NICE). |
 | `MIXER_NUMA_LOCAL` | true | true: the process takes a local memory policy at start, which keeps the kernel's automatic NUMA balancing from faulting and moving the DSP thread's pages (set_mempolicy; needs CAP_SYS_NICE under the default seccomp profile). |
-| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. |
+| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. Without a signal the input also looks every 2 s for its flow in the other directories with the same domain id (an origin and its mirror) and reads the one that is written now. |
 | `MIXER_INPUT_DELAY_MAX_MS` | 150 | Upper limit of an input's automatic extra delay. |
 | `MIXER_INPUT_DELAY_HOLD_S` | 30 | An automatic delay goes down only after the measured need stayed at least 1 ms lower for this long, and at most once per this time; it goes up at once. |
 | `MIXER_INPUT_DELAY_WINDOW_S` | 300 | An automatic delay covers the worst arrival lag of this window (seconds) plus MIXER_INPUT_DELAY_MARGIN_MS: after a spike it stays up this long (plus the hold time). |

@@ -81,6 +81,21 @@ pub fn scan(scan_path: &Path, own: &Path) -> Vec<Domain> {
     found
 }
 
+/// The directories directly below `root` whose domain id is `id`, sorted by path.
+pub fn with_id(root: &Path, id: Uuid) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| read_def(p).is_some_and(|d| d.id == id))
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    dirs
+}
+
 /// The own output domain after [`ensure_output_domain`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputDomain {
@@ -246,13 +261,38 @@ pub fn check_scan_path(scan_path: &Path) -> Result<(), String> {
 }
 
 /// Remove the own output domain (G8 with `MXL_CLEANUP_ON_EXIT`). Refuses
-/// anything but a direct child of the scan path.
-pub fn remove_output_domain(dir: &Path, scan_path: &Path) -> Result<(), String> {
+/// anything but a direct child of the scan path, a directory that has another
+/// domain id by now, and one with another domain inside.
+pub fn remove_output_domain(dir: &Path, scan_path: &Path, id: Uuid) -> Result<(), String> {
     if !is_child_of(dir, scan_path) {
         return Err(format!(
             "refusing to remove {}: not a directory directly below {}",
             dir.display(),
             scan_path.display()
+        ));
+    }
+    match read_existing(dir) {
+        Existing::Valid(d) if d.id != id => {
+            return Err(format!(
+                "refusing to remove {}: its domain id is {}, not {id}",
+                dir.display(),
+                d.id
+            ))
+        }
+        Existing::Invalid(why) => return Err(format!("refusing to remove it: {why}")),
+        _ => {}
+    }
+    let inner = std::fs::read_dir(dir).ok().and_then(|entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.join("domain_def.json").exists())
+    });
+    if let Some(inner) = inner {
+        return Err(format!(
+            "refusing to remove {}: {} is a domain",
+            dir.display(),
+            inner.display()
         ));
     }
     match std::fs::remove_dir_all(dir) {
@@ -344,16 +384,34 @@ mod tests {
         let found = scan(root.path(), &own);
         assert_eq!(found.len(), 2);
         assert!(found.iter().any(|d| d.id == mid) && found.iter().any(|d| d.id == oid));
-        remove_output_domain(&own, root.path()).unwrap();
+        remove_output_domain(&own, root.path(), oid).unwrap();
         assert!(!own.exists());
-        assert!(remove_output_domain(root.path(), root.path()).is_err());
+        assert!(remove_output_domain(root.path(), root.path(), oid).is_err());
         // Only a direct child of the scan path is ever removed.
         let nested = root.path().join("a").join("b");
         std::fs::create_dir_all(&nested).unwrap();
-        assert!(remove_output_domain(&nested, root.path()).is_err());
-        assert!(remove_output_domain(root.path().parent().unwrap(), root.path()).is_err());
-        assert!(remove_output_domain(Path::new("relative"), Path::new("")).is_err());
+        assert!(remove_output_domain(&nested, root.path(), oid).is_err());
+        assert!(remove_output_domain(root.path().parent().unwrap(), root.path(), oid).is_err());
+        assert!(remove_output_domain(Path::new("relative"), Path::new(""), oid).is_err());
         assert!(nested.exists());
+    }
+
+    #[test]
+    fn only_the_own_domain_is_removed_and_a_domain_id_can_be_there_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (a, b) = (root.path().join("a"), root.path().join("b"));
+        for (dir, id) in [(&a, id), (&b, id), (&root.path().join("c"), other)] {
+            ensure_output_domain(dir, id, "x", 1).unwrap();
+        }
+        assert_eq!(with_id(root.path(), id), [a.clone(), b.clone()]);
+        // Another id by now, or a domain inside: it stays.
+        assert!(remove_output_domain(&a, root.path(), other).is_err());
+        ensure_output_domain(&a.join("inner"), other, "x", 1).unwrap();
+        assert!(remove_output_domain(&a, root.path(), id).is_err());
+        assert!(a.join("inner/domain_def.json").exists());
+        remove_output_domain(&b, root.path(), id).unwrap();
+        assert!(!b.exists());
     }
 
     #[test]

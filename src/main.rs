@@ -99,7 +99,11 @@ fn check_ports(config: &Config) -> Result<(), String> {
 /// start created it (never a domain that was there before).
 fn abort(created: bool, config: &Config, code: u8, message: impl std::fmt::Display) -> ExitCode {
     if created {
-        if let Err(e) = domain::remove_output_domain(&config.output_domain_dir, &config.scan_path) {
+        if let Err(e) = domain::remove_output_domain(
+            &config.output_domain_dir,
+            &config.scan_path,
+            config.output_domain_id,
+        ) {
             tracing::error!("output domain cleanup failed: {e}");
         }
     }
@@ -508,7 +512,11 @@ async fn run(mut config: Config) -> ExitCode {
         .await;
         // G8 3: remove the own output domain.
         if cleanup_on_exit {
-            match domain::remove_output_domain(&config.output_domain_dir, &config.scan_path) {
+            match domain::remove_output_domain(
+                &config.output_domain_dir,
+                &config.scan_path,
+                config.output_domain_id,
+            ) {
                 Ok(()) => tracing::info!(
                     "removed output domain {}",
                     config.output_domain_dir.display()

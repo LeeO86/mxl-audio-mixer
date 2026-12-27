@@ -36,13 +36,19 @@ sleep 0.5
 probe 1 1:1:0.70710677
 PID=$MIXER_PID
 
-back() { # <what>: running within 3 s of now, then the output is sample-exact again
+REOPENS=0
+back() { # <what> [reopened]: running within 3 s of now, then the output is sample-exact again
     local start=${EPOCHREALTIME/./} ms
     wait_until 3 "input 1 running again: $1" is_state 1 running
     ms=$(((${EPOCHREALTIME/./} - start) / 1000))
     sleep 0.3
     probe 1 1:1:0.70710677
     kill -0 "$PID" || fail "the mixer ended: $1"
+    # "running" alone could be the old reader: a replaced flow must have been opened again.
+    if [[ "${2:-}" == reopened ]]; then
+        (($(input 1 reopens) > REOPENS)) || fail "not opened again: $1"
+    fi
+    REOPENS=$(input 1 reopens)
     pass "$1: running after $ms ms, the output is right (reopens $(input 1 reopens), missing samples $(input 1 missing_samples))"
 }
 
@@ -58,38 +64,38 @@ stopped
 sleep 5
 [[ "$(input 1 state)" == waiting ]] || fail "input 1 is $(input 1 state), not waiting, without the flow"
 writer
-back "the flow deleted, back after 5 s"
+back "the flow deleted, back after 5 s" reopened
 
 stopped
 sleep 12
 writer
-back "the flow deleted, back after 12 s"
+back "the flow deleted, back after 12 s" reopened
 
 for channels in 8 1 2; do
     stopped
     writer "$TONES" "$channels"
     sleep 0.3
-    back "the flow replaced at once, now $channels channels"
+    back "the flow replaced at once, now $channels channels" reopened
     [[ "$(input 1 channels)" == "$channels" ]] || fail "input 1 shows $(input 1 channels) channels, not $channels"
 done
 
 stopped
 writer
 sleep 0.3
-back "the flow replaced at once"
+back "the flow replaced at once" reopened
 
 killed
 sleep 5
 writer
 sleep 0.3
-back "the writer killed, a new one on the files it left"
+back "the writer killed, a new one on the files it left" reopened
 
 killed
 mv "$TONES" "$WORK/gone"
 sleep 5
 [[ "$(input 1 state)" == waiting ]] || fail "input 1 is $(input 1 state), not waiting, without the domain"
 writer
-back "the whole domain gone, back after 5 s"
+back "the whole domain gone, back after 5 s" reopened
 
 # A mirror that is replaced: a complete flow directory is renamed into place.
 killed
@@ -99,7 +105,7 @@ sleep 0.3
 mv "$TONES/$FLOW.mxl-flow" "$WORK/old-flow"
 mv "$WORK/stage/$FLOW.mxl-flow" "$TONES/$FLOW.mxl-flow"
 sleep 0.3
-back "the flow replaced by rename"
+back "the flow replaced by rename" reopened
 if grep -q "$FLOW.*(deleted)" "/proc/$PID/maps"; then fail "a deleted flow is still mapped"; fi
 
 route 1 "$DOMAIN" "$FLOW"
@@ -123,4 +129,21 @@ wait_until 3 "input 1 on cam10" reads cam10 cam1
 route 1 "$ONE" "$FLOW"
 wait_until 3 "input 1 on cam1" reads cam1 cam10
 back "a new route from cam10 to cam1"
+
+# Two directories with one domain id (an origin and its mirror): the flow is dead in
+# one (its writer killed, the files left) and live in the other, in both directions.
+TWIN=59595959-5959-4595-8959-595959595959
+twin() { start_tone "$WORK/mxl/$1" "$FLOW" --domain-id "$TWIN" --channels 2; }
+twin origin
+wait_until 10 "the flow of origin" test -d "$WORK/mxl/origin/$FLOW.mxl-flow"
+route 1 "$TWIN" "$FLOW"
+wait_until 3 "input 1 on origin" reads origin twin-mirror
+killed
+twin twin-mirror
+wait_until 5 "input 1 on the live flow of the mirror" reads twin-mirror origin
+back "the origin is dead, the flow lives in the mirror (same domain id)" reopened
+killed
+twin origin
+wait_until 5 "input 1 on the live flow of the origin" reads origin twin-mirror
+back "the mirror is dead, the flow lives in the origin (same domain id)" reopened
 pass replaced

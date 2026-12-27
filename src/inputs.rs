@@ -28,6 +28,9 @@ const STARTUP: Duration = Duration::from_secs(60);
 const STARTUP_HOLD: Duration = Duration::from_secs(5);
 /// Lag samples needed before the first automatic setting: one second of blocks.
 const MIN_LAG_SECONDS: u64 = 1;
+/// How often an input without a signal looks for its flow in another directory
+/// with the same domain id.
+const SEARCH_EVERY: Duration = Duration::from_secs(2);
 const LAG_BUCKET_SAMPLES: u32 = 4; // 83 µs resolution
 
 /// §15 `input_state`: 0 unrouted, 1 waiting, 2 running, 3 stalled.
@@ -85,6 +88,8 @@ impl InputConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     pub domain: PathBuf,
+    /// The id of that domain; another directory can have it too (a mirror).
+    pub domain_id: Option<Uuid>,
     pub flow: Uuid,
 }
 
@@ -357,6 +362,10 @@ struct Slot {
     config: InputConfig,
     state: State,
     route: Option<Route>,
+    /// The directory read: the route's, or another one with its domain id that
+    /// has the live flow.
+    dir: PathBuf,
+    searched: Option<Instant>,
     inode: Option<u64>,
     last_head: u64,
     head_changed: Instant,
@@ -470,6 +479,8 @@ impl Inputs {
                     .unwrap_or_else(|| InputConfig::default_for(i)),
                 state: State::Unrouted,
                 route: None,
+                dir: PathBuf::new(),
+                searched: None,
                 inode: None,
                 last_head: 0,
                 head_changed: now,
@@ -575,6 +586,8 @@ impl Inputs {
             engine.send(Command::SetDelay { index, samples: 0 });
         }
         let slot = &mut self.slots[index];
+        slot.dir = route.as_ref().map(|r| r.domain.clone()).unwrap_or_default();
+        slot.searched = None;
         slot.route = route;
         slot.inode = None;
         slot.lag.clear();
@@ -590,12 +603,41 @@ impl Inputs {
         }
     }
 
+    /// No signal: the domain id can exist twice below the MXL root (a source moved
+    /// to or from this host, its mirror stays). Take the directory in which the
+    /// flow is written now; that it exists there is not enough.
+    fn search(&mut self, engine: &mut Engine, index: usize, now: Instant) {
+        let slot = &mut self.slots[index];
+        if slot
+            .searched
+            .is_some_and(|t| now.duration_since(t) < SEARCH_EVERY)
+        {
+            return;
+        }
+        slot.searched = Some(now);
+        let Some(route) = slot.route.clone() else {
+            return;
+        };
+        let (Some(id), Some(root)) = (route.domain_id, route.domain.parent()) else {
+            return;
+        };
+        let dir = mxlio::domain::with_id(root, id)
+            .into_iter()
+            .find(|d| *d != slot.dir && mxlio::is_live(&self.api, d, route.flow));
+        if let Some(dir) = dir {
+            tracing::info!(input = index + 1, flow = %route.flow, "input flow found in {}", dir.display());
+            slot.dir = dir;
+            self.try_open(engine, index);
+        }
+    }
+
     fn try_open(&mut self, engine: &mut Engine, index: usize) -> bool {
         let Some(route) = self.slots[index].route.clone() else {
             return false;
         };
+        let dir = self.slots[index].dir.clone();
         // No flow (yet): nothing to open, no instance made and dropped per tick.
-        let Some(inode) = mxlio::flow_inode(&route.domain, route.flow) else {
+        let Some(inode) = mxlio::flow_inode(&dir, route.flow) else {
             return false;
         };
         // One instance per flow generation (flow id and data-file inode): libmxl
@@ -609,23 +651,21 @@ impl Inputs {
         let key = (route.flow, inode);
         let instance = match self.instances.get(&key) {
             Some(instance) => instance.clone(),
-            None => {
-                match MxlInstance::new(self.api.clone(), &route.domain.display().to_string(), "") {
-                    Ok(instance) => {
-                        self.instances.insert(key, instance.clone());
-                        instance
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            input = index + 1,
-                            "cannot create an MXL instance for {} ({err}); each flow generation \
-                         read needs one (an inotify instance: check fs.inotify.max_user_instances)",
-                            route.domain.display()
-                        );
-                        return false;
-                    }
+            None => match MxlInstance::new(self.api.clone(), &dir.display().to_string(), "") {
+                Ok(instance) => {
+                    self.instances.insert(key, instance.clone());
+                    instance
                 }
-            }
+                Err(err) => {
+                    tracing::error!(
+                        input = index + 1,
+                        "cannot create an MXL instance for {} ({err}); each flow generation \
+                         read needs one (an inotify instance: check fs.inotify.max_user_instances)",
+                        dir.display()
+                    );
+                    return false;
+                }
+            },
         };
         let opened = mxlio::open_reader(&instance, route.flow);
         drop(instance);
@@ -717,6 +757,9 @@ impl Inputs {
                 });
             slot.late_events += u64::from(late && !slot.late_before);
             slot.late_before = late;
+            if matches!(self.slots[i].state, State::Waiting | State::Stalled) {
+                self.search(engine, i, now);
+            }
             match self.slots[i].state {
                 State::Unrouted => {}
                 State::Waiting => {
@@ -747,7 +790,7 @@ impl Inputs {
         let Some(route) = self.slots[i].route.clone() else {
             return;
         };
-        let inode = mxlio::flow_inode(&route.domain, route.flow);
+        let inode = mxlio::flow_inode(&self.slots[i].dir, route.flow);
         if inode.is_none() {
             tracing::info!(input = i + 1, flow = %route.flow, "input_flow_gone: waiting for the flow");
             engine.send(Command::ClearInput {
@@ -928,7 +971,7 @@ impl Inputs {
                     label: s.config.label.clone(),
                     state: s.state,
                     flow: s.route.as_ref().map(|r| r.flow),
-                    domain: s.route.as_ref().map(|r| r.domain.display().to_string()),
+                    domain: s.route.as_ref().map(|_| s.dir.display().to_string()),
                     sender_id: s.route.as_ref().and(s.connected.sender_id),
                     connected_label: s.route.as_ref().and(s.connected.label.clone()),
                     channels: if s.state == State::Unrouted {

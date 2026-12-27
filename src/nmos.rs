@@ -94,7 +94,11 @@ pub fn build(
                         activation.domain_path,
                         activation.mxl_flow_id,
                     ) {
-                        (true, Some(domain), Some(flow)) => Some(Route { domain, flow }),
+                        (true, Some(domain), Some(flow)) => Some(Route {
+                            domain,
+                            domain_id: activation.mxl_domain_id,
+                            flow,
+                        }),
                         _ => None,
                     };
                     let _ = routes.send(RouteRequest { index, route });
