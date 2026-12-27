@@ -42,6 +42,7 @@ jobs:
               exit 1
             fi
             grep -qE "^## \[?${ver//./\\.}\]?( |$)" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## ${ver}'"; exit 1; }
+            grep -qF "image: ${image}:${ver}" deploy/k8s/deployment.yaml || { echo "::error file=deploy/k8s/deployment.yaml::does not name ${image}:${ver}"; exit 1; }
             if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
               echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
               exit 1
