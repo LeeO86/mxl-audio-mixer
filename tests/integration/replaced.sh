@@ -9,8 +9,8 @@ source "$(dirname "$0")/lib.sh"
 FLOW=45454545-4545-4454-8545-454545454545
 DOMAIN=56565656-5656-4565-8656-565656565656
 TONES="$WORK/mxl/tones"
-writer() { # [domain dir]
-    start_tone "${1:-$TONES}" "$FLOW" --domain-id "$DOMAIN"
+writer() { # [domain dir] [channels]
+    start_tone "${1:-$TONES}" "$FLOW" --domain-id "$DOMAIN" --channels "${2:-2}"
 }
 killed() { # the writer dies: its files stay
     kill -KILL "$TONE_PID"
@@ -61,6 +61,19 @@ writer
 back "the flow deleted, back after 5 s"
 
 stopped
+sleep 12
+writer
+back "the flow deleted, back after 12 s"
+
+for channels in 8 1 2; do
+    stopped
+    writer "$TONES" "$channels"
+    sleep 0.3
+    back "the flow replaced at once, now $channels channels"
+    [[ "$(input 1 channels)" == "$channels" ]] || fail "input 1 shows $(input 1 channels) channels, not $channels"
+done
+
+stopped
 writer
 sleep 0.3
 back "the flow replaced at once"
@@ -95,4 +108,19 @@ route 1 "$DOMAIN" "$FLOW" false
 wait_until 3 "input 1 unrouted" is_state 1 unrouted
 route 1 "$DOMAIN" "$FLOW"
 back "master_enable false, then true"
+
+# Another domain whose directory name is the start of the present one's, with the same flow id.
+TEN=57575757-5757-4575-8757-575757575757
+ONE=58585858-5858-4585-8858-585858585858
+start_tone "$WORK/mxl/cam10" "$FLOW" --domain-id "$TEN" --channels 2
+start_tone "$WORK/mxl/cam1" "$FLOW" --domain-id "$ONE" --channels 2
+wait_until 10 "the flows of cam10 and cam1" test -d "$WORK/mxl/cam10/$FLOW.mxl-flow" -a -d "$WORK/mxl/cam1/$FLOW.mxl-flow"
+reads() { # <domain directory> <other directory>: the input is mapped from the first only
+    grep -q "/$1/$FLOW" "/proc/$PID/maps" && ! grep -q "/$2/$FLOW" "/proc/$PID/maps"
+}
+route 1 "$TEN" "$FLOW"
+wait_until 3 "input 1 on cam10" reads cam10 cam1
+route 1 "$ONE" "$FLOW"
+wait_until 3 "input 1 on cam1" reads cam1 cam10
+back "a new route from cam10 to cam1"
 pass replaced
