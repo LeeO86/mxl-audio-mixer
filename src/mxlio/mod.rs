@@ -34,7 +34,7 @@ pub fn flow_inode(domain: &Path, flow: Uuid) -> Option<u64> {
         .map(|m| m.ino())
 }
 
-/// Whether the flow in `domain` is being written: its head is less than a second old.
+/// Whether the flow in `domain` is being written: its head is less than 500 ms old.
 pub fn is_live(api: &Api, domain: &Path, flow: Uuid) -> bool {
     if flow_inode(domain, flow).is_none() {
         return false;
@@ -43,7 +43,7 @@ pub fn is_live(api: &Api, domain: &Path, flow: Uuid) -> bool {
         .and_then(|i| open_reader(&i, flow))
         .and_then(|(reader, _)| reader.get_runtime_info())
         .map(|info| info.headIndex);
-    head.is_ok_and(|h| h + 48_000 > crate::timing::index_at(crate::timing::tai_ns()))
+    head.is_ok_and(|h| h + 24_000 > crate::timing::index_at(crate::timing::tai_ns()))
 }
 
 /// Open a continuous-flow reader.

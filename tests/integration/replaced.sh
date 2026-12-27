@@ -140,10 +140,19 @@ route 1 "$TWIN" "$FLOW"
 wait_until 3 "input 1 on origin" reads origin twin-mirror
 killed
 twin twin-mirror
-wait_until 5 "input 1 on the live flow of the mirror" reads twin-mirror origin
+wait_until 3 "input 1 on the live flow of the mirror" reads twin-mirror origin
 back "the origin is dead, the flow lives in the mirror (same domain id)" reopened
 killed
 twin origin
-wait_until 5 "input 1 on the live flow of the origin" reads origin twin-mirror
+wait_until 3 "input 1 on the live flow of the origin" reads origin twin-mirror
 back "the mirror is dead, the flow lives in the origin (same domain id)" reopened
+# Dead in both: no swapping back and forth.
+killed
+for _ in 1 2 3 4 5 6 7 8; do
+    sleep 0.5
+    reads origin twin-mirror || fail "input 1 left the origin for the dead flow of the mirror"
+done
+twin twin-mirror
+wait_until 3 "input 1 on the live flow of the mirror again" reads twin-mirror origin
+back "dead in both, then back in the mirror" reopened
 pass replaced

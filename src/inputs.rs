@@ -28,9 +28,9 @@ const STARTUP: Duration = Duration::from_secs(60);
 const STARTUP_HOLD: Duration = Duration::from_secs(5);
 /// Lag samples needed before the first automatic setting: one second of blocks.
 const MIN_LAG_SECONDS: u64 = 1;
-/// How often an input without a signal looks for its flow in another directory
-/// with the same domain id.
-const SEARCH_EVERY: Duration = Duration::from_secs(2);
+/// An input without new samples for this long looks this often for its flow in
+/// another directory with the same domain id.
+const SEARCH_EVERY: Duration = Duration::from_secs(1);
 const LAG_BUCKET_SAMPLES: u32 = 4; // 83 µs resolution
 
 /// §15 `input_state`: 0 unrouted, 1 waiting, 2 running, 3 stalled.
@@ -757,7 +757,9 @@ impl Inputs {
                 });
             slot.late_events += u64::from(late && !slot.late_before);
             slot.late_before = late;
-            if matches!(self.slots[i].state, State::Waiting | State::Stalled) {
+            let slot = &self.slots[i];
+            if slot.state == State::Waiting || now.duration_since(slot.head_changed) >= SEARCH_EVERY
+            {
                 self.search(engine, i, now);
             }
             match self.slots[i].state {
