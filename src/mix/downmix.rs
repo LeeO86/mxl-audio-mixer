@@ -1,6 +1,6 @@
 //! Named down-mix settings (C8, 1.6.0): a gain matrix for every pair of
 //! formats, as rows of the narrower format's channels and columns of the wider
-//! one's. The matrix of a pair starts from the reference rules of Adrian's
+//! one's. The matrix of a pair starts from the reference rules of the owner's
 //! `downmix.json` (`assets/downmix.json`) and may be edited cell by cell; the
 //! edited matrices are stored, the others computed.
 //!

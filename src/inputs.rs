@@ -115,7 +115,7 @@ impl DelayPolicy {
     }
 }
 
-/// The automatic delay (D-347, D310): it covers the worst arrival lag of the
+/// The automatic delay (D310): it covers the worst arrival lag of the
 /// last [`DelayPolicy::window`] (5 min by default) plus a margin. It goes up at
 /// once when less than half the margin is left above a block's lag (or a block
 /// was late); it goes down only when the worst lag of the window has been at
@@ -1061,7 +1061,7 @@ mod tests {
 
     #[test]
     fn auto_delay_does_not_flap() {
-        // host-03 fabrics mirrors (D-263): p99.9 8.08 <-> 10.08 ms every 0.5 s.
+        // Fabrics mirrors of another host: p99.9 8.08 <-> 10.08 ms every 0.5 s.
         // v1.3.0 changed the delay 7.083 <-> 9.083 ms at every flip (with a fade).
         let (changes, _) = drive(DelayHold::steady(), 0, &P, 1200, |k| {
             (Some(if (k / 5) % 2 == 0 { 388 } else { 484 }), None)
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(changes, vec![(0, 48), (100, 252)]);
     }
 
-    /// The gateway pattern of test-all (1.4.0): a steady lag (p99.9 3 ms) and
+    /// The gateway pattern of a test platform (1.4.0): a steady lag (p99.9 3 ms) and
     /// once every `period_s` one block `outlier` samples late, until `until_s`.
     fn gateway(
         period_s: u64,
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(serde_json::from_str::<ExtraDelay>("\"x\"").is_err());
     }
 
-    /// A replicated flow (D-347): grains of `grain` samples, each committed
+    /// A replicated flow: grains of `grain` samples, each committed
     /// `base` + a log-normal delay (median `median`, shape `sigma`, samples)
     /// after its last sample, and now and then (`spikes_per_h`) a stall of
     /// `spike` samples (uniform in the range); commits stay in order. Yields
@@ -1491,10 +1491,10 @@ mod tests {
         )
     }
 
-    /// D-347 in numbers: `cargo test --release --lib d347 -- --ignored --nocapture`.
+    /// In numbers: `cargo test --release --lib long_tail -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn d347_replicated_flow() {
+    fn long_tail_replicated_flow() {
         let args = |name: &str, default: f64| {
             std::env::var(name)
                 .ok()

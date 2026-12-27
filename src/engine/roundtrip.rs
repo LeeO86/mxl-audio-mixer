@@ -12,7 +12,7 @@
 //! A meter record the DSP thread drops (`meter_drops`) shifts the history by a
 //! block until the next measurements; such drops are rare and counted, and
 //! not corrected here.
-//! No delay compensation follows from it (Adrian, 2026-11-05): it is shown.
+//! No delay compensation follows from it (the owner, 2026-11-05): it is shown.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 

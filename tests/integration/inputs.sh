@@ -124,7 +124,7 @@ WRITERS+=("$TONE_PID")
 # 10 s lag window between two of them. v1.3.0 followed them up and down (with a fade).
 start_tone "$WORK/mxl/tones" "$OUTLIERS" --domain-id "$DOMAIN" --block 96 --delay-ms 6 --late-ms 2.5 --every-s 12 --for-s 0.2
 WRITERS+=("$TONE_PID")
-# 1.4.1: the gateways of test-all, per packet and on time but once in a while one
+# 1.4.1: the gateways of a test platform, per packet and on time but once in a while one
 # packet 6 ms late (here every 8 s). Far below the p99.9; 1.4.0 lost a block at each.
 start_tone "$WORK/mxl/tones" "$RARE" --domain-id "$DOMAIN" --block 48 --delay-ms 0.4 --late-ms 6 --every-s 8 --for-s 0.001
 WRITERS+=("$TONE_PID")
