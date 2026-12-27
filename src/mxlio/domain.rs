@@ -169,7 +169,7 @@ pub fn ensure_output_domain(
     };
     let foreign = existing.id != id;
     if foreign {
-        tracing::warn!(
+        tracing::error!(
             "{} already has id {}, not {id}; keeping {} and not overwriting it",
             def.display(),
             existing.id,
