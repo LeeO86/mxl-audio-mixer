@@ -396,6 +396,19 @@ On the platform: the MXL root at `/Volumes/mxl` (hostPath), a writable `/config`
 the pod IP in `NMOS_HOST_ADDRESS`, the registry in `NMOS_REGISTRY_ADDRESS` /
 `NMOS_REGISTRY_PORT`, and the node's kernel TAI offset set (CLOCK_TAI = UTC + 37 s).
 
+How it meets the media function contract: [`docs/contract-conformance.md`](docs/contract-conformance.md).
+No GPU is used.
+
+**Shared memory.** Every published output and virtual output is one `audio/float32`
+flow in the own domain, written by the mixer and counted towards its container: about
+80 KiB per channel at the default history of 200 ms (stereo 160 KiB, 8 channels
+620 KiB), in proportion to `MXL_HISTORY_DURATION_NS`.
+
+**State files** in `MIXER_STATE_DIR`: `mix.json` (the mix), `inputs.json` (labels and
+delays of the inputs), `connections.json` (active IS-05 connections) and `history/`
+(the show history) are the operator state to save. `input-delays.json` (the last
+automatic delays) and `mediamtx.yml` (made at the start) can be left out.
+
 **CPUs.** Guaranteed QoS (requests = limits) with an **even** number of whole CPUs
 on a node with the static CPU manager: prefer `"4"` (two physical cores); `"2"`
 (one core) is the minimum and has not been measured on hardware. The DSP thread
@@ -471,7 +484,7 @@ token.
 | `NMOS_DNS_SD` | false | mDNS/DNS-SD browsing and advertisement (needs a build with the dns-sd feature). |
 | `MXL_DOMAIN_SCAN_PATH` | /Volumes/mxl | Parent of the MXL domain directories (an existing absolute directory, else exit 78); input domains (mirrors included) are found below it. |
 | `MXL_OUTPUT_DOMAIN_DIR` | <scan path>/mixer-<first 8 hex of the domain id> | The mixer's own output domain, a directory directly below the scan path (else exit 78). Created if missing; the only directory MXL_CLEANUP_ON_EXIT removes. |
-| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (a warning), never overwritten. |
+| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (an error in the log), never overwritten. |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | history_duration written into a new output domain. |
 | `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not a pre-existing domain whose id was kept). |
 | `SHUTDOWN_TIMEOUT_S` | 10 | Time for the SIGTERM sequence (1–120). |
@@ -1330,7 +1343,9 @@ test set with `EBU_TEST_SET`, see `docs/development.md`),
 `tests/integration/lifecycle.sh` (G14: start, ready, SIGTERM,
 exit 143, deregistered, own domain removed; connections survive a restart),
 `tests/integration/inputs.sh` (§17: activation before the flow exists, stalled and
-re-created writers, a writer 30 ms late), `tests/integration/mix.sh` (the mix
+re-created writers, a writer 30 ms late), `tests/integration/replaced.sh` (a source flow
+that pauses, goes away with or without its domain, or is replaced under the same id;
+an activation with unchanged parameters), `tests/integration/mix.sh` (the mix
 end to end: sample-exact output checks with `mxl-mixer-probe`, plan swaps that
 leave other paths untouched, meters, the NMOS sender, a restart with a downstream
 reader, unpublish, loop rejection, a subgroup as a label, a deleted bus's

@@ -1,5 +1,12 @@
 # Changelog
 
+- `/readyz` answers 503 with a `reason` until the output flows existed and, with a registry, the node was registered once. After that a lost registry no longer changes it: media goes on, so the function stays ready. The registration now is `nmos_registered` in the body and the new metric `mxl_audio_mixer_nmos_registered`.
+- New metric `mxl_audio_mixer_build_info{version,mxl_revision}`.
+- An output domain that already has another id is logged as an error (it was a warning); it is still kept.
+- `docs/contract-conformance.md`: how the mixer meets the media function contract. The README names the state files and the shared memory of the outputs.
+- New test `tests/integration/replaced.sh`: a source flow that pauses, goes away or is replaced under the same flow id.
+- A tag now also makes the GitHub release, with this file's section, the image digest and the deploy manifest. A release tag that is already in the registry is refused.
+
 ## 1.7.3 (2026-12-03)
 
 - A late input block is concealed instead of dropped to a held value. Before, a block that was not there at its read (the source late, beyond the automatic delay) held the last sample and faded it out over 10 ms, and the audio after it came back with a step: a short dropout with a click. Now the gap plays the last block read back and forth (reversed from its end, then forwards, so it joins without a jump) while the same 10 ms fade-out runs, and the next block cross-fades from it over 1 ms. A single late 2 ms block is barely audible; a longer gap still fades out. The counters are unchanged (`input_late_samples_total`, `input_missing_samples_total` count the concealed samples). The automatic delay is unchanged.
