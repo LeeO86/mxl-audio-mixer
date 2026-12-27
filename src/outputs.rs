@@ -115,6 +115,10 @@ impl Outputs {
         ids::derive_id(&self.seed, &format!("output/{signal}/mxl-flow"))
     }
 
+    pub fn is_published(&self, signal: &str) -> bool {
+        self.published.contains_key(signal)
+    }
+
     /// Published signal → output slot.
     pub fn slots(&self) -> HashMap<String, usize> {
         self.published

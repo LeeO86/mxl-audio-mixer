@@ -4,14 +4,30 @@
 # shellcheck source=tests/integration/lib.sh
 source "$(dirname "$0")/lib.sh"
 
-start_registry
 start_mixer NMOS_SEED=it-lifecycle NMOS_REGISTRY_ADDRESS=localhost NMOS_REGISTRY_PORT=8010 MXL_CLEANUP_ON_EXIT=true
+# Not ready before the first registration, with the reason.
+sleep 1
+ready=$(curl -s -w ' %{http_code}' "$WEB/readyz")
+[[ "$ready" == *'"reason":"the NMOS node has not been registered since the start"'*' 503' ]] || fail "/readyz without a registry: $ready"
+pass "/readyz is 503 with the reason before the first registration"
+start_registry
 wait_until 30 "readiness (registered and listed by the Query API)" http_ok "$WEB/readyz"
 node=$(json "$WEB/api/v1/status" "d['nmos']['node_id']")
 domain_dir=$(json "$WEB/api/v1/status" "d['mxl']['output_domain_dir']")
 [[ -f "$domain_dir/domain_def.json" ]] || fail "no domain_def.json in $domain_dir"
 http_ok "http://$HOST_IP:8011/x-nmos/query/v1.3/nodes/$node" || fail "the Query API does not list $node"
 pass "ready, node $node registered, output domain $domain_dir"
+
+# A registry lost later: still ready, shown in the body and the metric; it comes back empty.
+registered() { [[ "$(json "$WEB/readyz" "d['nmos_registered']")" == "$1" ]]; }
+docker stop -t 2 "${CONTAINERS[0]}" >/dev/null
+wait_until 30 "the lost registry in /readyz (still 200)" registered False
+grep -qx 'mxl_audio_mixer_nmos_registered 0' <<<"$(curl -fsS "$WEB/metrics")" || fail "nmos_registered is not 0"
+docker start "${CONTAINERS[0]}" >/dev/null
+wait_until 60 "the registration after the registry's restart" registered True
+wait_until 10 "the node in the restarted registry" http_ok "http://$HOST_IP:8011/x-nmos/query/v1.3/nodes/$node"
+grep -qx 'mxl_audio_mixer_nmos_registered 1' <<<"$(curl -fsS "$WEB/metrics")" || fail "nmos_registered is not 1"
+pass "the registry stopped: /readyz stays 200 (nmos_registered false); restarted empty: the node is back"
 
 # G9: activate input 2 onto a flow, restart, and find the connection active again.
 start_tone "$WORK/mxl/tones" 22222222-2222-4222-8222-222222222222

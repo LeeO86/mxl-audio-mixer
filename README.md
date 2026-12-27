@@ -1199,7 +1199,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET /widgets`, `GET /widget/<id>` | operator-screen widgets (above) |
 | `GET /api/v1/events` (WebSocket) | live updates, below |
 | `GET /livez` | 200 while the process runs; never depends on the registry |
-| `GET /readyz` | 200 when the engine runs and, with a registry, the node is registered and listed by the Query API; JSON details incl. `timing_trusted` |
+| `GET /readyz` | 200 when the engine runs, the output flows existed and, with a registry, the node was registered (listed by the Query API) at least once since the start; before that 503 with a `reason`. A registry lost later does not change the code: `nmos_registered` is false then. JSON details incl. `timing_trusted` |
 | `GET /metrics` | Prometheus text, prefix `mxl_audio_mixer_` |
 | `GET /api/v1/status` | version, readiness, NMOS, MXL domain, DSP, every input, the mix's size, every output, `load_warnings` (what loading `mix.json` dropped, D279; usually empty) |
 | `GET /api/v1/config` | every setting: value, origin (`environment`, `file`, `default`), default, description |
@@ -1309,7 +1309,7 @@ the control engine did not get), `signals`,
 `output_write_delay_ms{output}` (the read offset a reader of the output needs at least),
 `virtual_output_routed{slot,output,label}` (`output`: key or slot; 1 with a source, 0 silent), `loudness_lufs{signal,window}` (window
 `momentary`, `short-term`, `integrated`), `true_peak_dbtp{signal}`,
-`timing_trusted`, `tally_packets_total`, `vad_active{signal}`, `preview_state{path}` (0 idle, 1
+`build_info{version,mxl_revision}`, `timing_trusted`, `nmos_registered` (1 while the node is registered with the registry), `tally_packets_total`, `vad_active{signal}`, `preview_state{path}` (0 idle, 1
 connecting, 2 publishing), `preview_readers{path}`, `preview_child_restarts_total`,
 and per input: `input_state`,
 `input_lag_ms`, `input_arrival_lag_ms` (quantiles 0.5, 0.99, 0.999),

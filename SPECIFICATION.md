@@ -1135,7 +1135,7 @@ Also:
   clock, §4.4);
 - `output_write_delay_ms{output}` (the read offset an output's readers need, §4.4);
 - `virtual_output_routed{slot,output,label}` (1 with a source, 0 silent; §4.3);
-- `timing_trusted` (0/1, §4.4);
+- `timing_trusted` (0/1, §4.4), `nmos_registered` (0/1, G7), `build_info{version,mxl_revision}`;
 - `preview_state{path}` and `preview_readers{path}` (Appendix B.1);
 - `tally_packets_total`.
 
@@ -1361,8 +1361,11 @@ and specifications show working examples.
 
 **G7 Health and metrics**
 - `/livez`: the process is alive. It never depends on the registry.
-- `/readyz`: 200 only when the function serves and, with a registry configured, its
-  node is registered (checked via the Query API or the registration response).
+- `/readyz`: 200 only when the function serves, its output flows existed and, with a
+  registry configured, its node was registered at least once since the start (checked
+  via the Query API or the registration response); 503 with the reason before. A
+  registry lost later does not change the code (`nmos_registered` in the body and the
+  metrics).
 - `/metrics`: Prometheus text on the web port, prefix `mxl_audio_mixer_`.
 
 **G8 Clean shutdown**

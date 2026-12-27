@@ -52,7 +52,7 @@ const uptime = computed(() => {
         <dt>/livez</dt>
         <dd><Pill v-bind="code(probes.livez)" /></dd>
         <dt>/readyz</dt>
-        <dd><Pill v-bind="code(probes.readyz)" /> <span class="muted small">200 when the DSP runs, timing is trusted and, with a registry, registered</span></dd>
+        <dd><Pill v-bind="code(probes.readyz)" /> <span class="muted small">200 when the DSP runs, the outputs exist and, with a registry, the node was registered since the start</span></dd>
         <dt>Timing</dt>
         <dd><Pill :text="ready.timing_trusted ? `trusted (TAI − UTC ${ready.tai_utc_offset_s} s)` : 'untrusted'" :kind="ready.timing_trusted ? 'ok' : 'bad'" /></dd>
         <dt>Live updates</dt>

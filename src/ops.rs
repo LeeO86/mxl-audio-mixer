@@ -45,27 +45,47 @@ impl App {
         self.control.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Ready: the engine runs, the outputs existed and, with a registry, the
+    /// node was registered at least once since the start. A registry lost later
+    /// only shows as `nmos_registered: false`.
     fn ready(&self) -> (bool, Value) {
-        let engine = self
-            .control()
-            .engine
-            .counters
-            .running
-            .load(Ordering::Relaxed);
+        let (engine, outputs, was_registered) = {
+            let control = self.control();
+            let running = control.engine.counters.running.load(Ordering::Relaxed);
+            (running, control.outputs_existed, control.was_registered)
+        };
         let required = self.node.registration_required();
-        let registered = self.node.is_registered();
-        let ready = engine && (!required || registered);
+        let reason = not_ready(engine, outputs, required, was_registered);
         (
-            ready,
+            reason.is_none(),
             json!({
-                "ready": ready,
+                "ready": reason.is_none(),
+                "reason": reason,
                 "engine_running": engine,
                 "nmos_registration_required": required,
-                "nmos_registered": registered,
+                "nmos_registered": self.node.is_registered(),
                 "timing_trusted": self.timing_trusted,
                 "tai_utc_offset_s": self.tai_offset_s,
             }),
         )
+    }
+}
+
+/// Why `/readyz` answers 503; `None` when ready.
+fn not_ready(
+    engine: bool,
+    outputs: bool,
+    registry: bool,
+    was_registered: bool,
+) -> Option<&'static str> {
+    if !engine {
+        Some("the DSP engine does not run")
+    } else if !outputs {
+        Some("not every output flow exists yet")
+    } else if registry && !was_registered {
+        Some("the NMOS node has not been registered since the start")
+    } else {
+        None
     }
 }
 
@@ -738,6 +758,20 @@ async fn metrics(State(app): State<App>) -> Response {
             .collect(),
     );
     metric(
+        "nmos_registered",
+        "gauge",
+        "1 while the NMOS node is registered with the registry (0 without a registry).",
+        vec![format!(" {}", u8::from(app.node.is_registered()))],
+    );
+    metric(
+        "build_info",
+        "gauge",
+        "Always 1; the labels are the version and the MXL commit.",
+        vec![format!(
+            "{{version=\"{VERSION}\",mxl_revision=\"{MXL_REVISION}\"}} 1"
+        )],
+    );
+    metric(
         "timing_trusted",
         "gauge",
         "1 when CLOCK_TAI - CLOCK_REALTIME is the TAI-UTC offset (37 s).",
@@ -881,4 +915,18 @@ async fn metrics(State(app): State<App>) -> Response {
         }
     }
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::not_ready;
+
+    #[test]
+    fn ready_once_registered_and_with_outputs() {
+        assert_eq!(not_ready(true, true, false, false), None);
+        assert_eq!(not_ready(true, true, true, true), None);
+        assert!(not_ready(true, true, true, false).is_some_and(|r| r.contains("registered")));
+        assert!(not_ready(true, false, true, true).is_some_and(|r| r.contains("output")));
+        assert!(not_ready(false, true, false, false).is_some_and(|r| r.contains("engine")));
+    }
 }
