@@ -81,6 +81,11 @@ pub struct Control {
     stall_window: Instant,
     pub inputs: Inputs,
     pub outputs: Outputs,
+    /// The node was registered at least once since the start (`/readyz`).
+    pub was_registered: bool,
+    /// Every output existed at once since the start (`/readyz`): an output
+    /// published later that fails does not take the readiness away.
+    pub outputs_existed: bool,
     pub meters: Meters,
     pub loudness: LoudnessMeters,
     pub mix: Mix,
@@ -188,6 +193,8 @@ impl Control {
             stall_window: Instant::now(),
             inputs,
             outputs,
+            was_registered: false,
+            outputs_existed: false,
             meters: Meters::default(),
             loudness: LoudnessMeters::default(),
             mix: Mix::default(),
@@ -722,6 +729,12 @@ impl Control {
         self.log_stalls();
         self.inputs.tick(&mut self.engine);
         self.history.tick(&self.mix);
+        self.was_registered |= self.node.is_registered();
+        self.outputs_existed = self.outputs_existed
+            || self
+                .specs(&self.mix)
+                .iter()
+                .all(|s| self.outputs.is_published(&s.signal));
         if self.mix_save.take_due(Instant::now()) {
             if let Err(e) = self.write_mix() {
                 tracing::error!("saving the mix: {e}");

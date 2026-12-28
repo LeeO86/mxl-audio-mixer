@@ -124,7 +124,7 @@ WRITERS+=("$TONE_PID")
 # 10 s lag window between two of them. v1.3.0 followed them up and down (with a fade).
 start_tone "$WORK/mxl/tones" "$OUTLIERS" --domain-id "$DOMAIN" --block 96 --delay-ms 6 --late-ms 2.5 --every-s 12 --for-s 0.2
 WRITERS+=("$TONE_PID")
-# 1.4.1: the gateways of test-all, per packet and on time but once in a while one
+# 1.4.1: the gateways of a test platform, per packet and on time but once in a while one
 # packet 6 ms late (here every 8 s). Far below the p99.9; 1.4.0 lost a block at each.
 start_tone "$WORK/mxl/tones" "$RARE" --domain-id "$DOMAIN" --block 48 --delay-ms 0.4 --late-ms 6 --every-s 8 --for-s 0.001
 WRITERS+=("$TONE_PID")
@@ -185,19 +185,28 @@ log "input 5: $ups rises and $downs falls of the automatic delay in 28 s, effect
 ((downs <= 1)) || fail "input 5: the automatic delay went down $downs times in 28 s (flapping)"
 pass "lag outliers: the automatic delay holds instead of flapping"
 
-# 1.4.2: 28 s after its start the backlog mirror (input 7) is back near its 12 ms. 1.6.0
+# 1.4.2: about 30 s after its start the backlog mirror (input 7) is back near its 12 ms. 1.6.0
 # (D310): the delay covers the worst lag of the window plus 1 ms + 20 % of it above the read
 # offset, so "back" is: the 75 ms backlog has left the window (worst lag well below it) and the
 # delay is what that worst lag needs (on a busy runner the 12 ms writer's worst is 14-17 ms).
-d=$(input 7 extra_delay_ms)
-w=$(input 7 worst_lag_ms)
-log "input 7 (a mirror with a 75 ms backlog at its start): delay $d ms, worst lag $w ms after 28 s"
-python3 -c "
+# The delay goes down only after its need was lower for the start-up hold of 5 s, so for that
+# long it may still cover a worst lag that has just left the window.
+backlog_gone() {
+    d=$(input 7 extra_delay_ms)
+    w=$(input 7 worst_lag_ms)
+    python3 -c "
 import sys
 d, w = $d, $w
 need = 1 + 1.2 * max(w - 2, 0)
-sys.exit(0 if w < 30 and d <= need + 0.1 else 1)" || fail "input 7: the backlog's delay is still $d ms (worst lag $w ms) after 28 s"
-pass "a mirror starting with a backlog: the start-up phase brings its delay back within 28 s"
+sys.exit(0 if w < 30 and d <= need + 0.1 else 1)"
+}
+for _ in $(seq 1 14); do
+    if backlog_gone; then break; fi
+    sleep 0.5
+done
+log "input 7 (a mirror with a 75 ms backlog at its start): delay $d ms, worst lag $w ms"
+backlog_gone || fail "input 7: the backlog's delay is still $d ms (worst lag $w ms) after 35 s"
+pass "a mirror starting with a backlog: the start-up phase brings its delay back within 35 s"
 
 # 1.4.1: since its third outlier input 6 lost nothing over two more.
 ((SECONDS - RARE_AT >= 16)) || sleep $((16 - (SECONDS - RARE_AT)))

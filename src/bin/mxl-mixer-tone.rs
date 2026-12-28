@@ -23,7 +23,7 @@
 //! [--seed X]` commits every block a random time late: log-normal with median
 //! M ms and shape S (default 0.3), and N times an hour (on average) LO to HI ms
 //! more; commits stay in order, so a spike holds up the blocks after it. With
-//! `--block 210` that is a flow replicated by the fabrics agent (D-347: p50 about
+//! `--block 210` that is a flow replicated by the fabrics agent (p50 about
 //! 11, p99 21, p99.9 25–30 ms with `--jitter-ms 8.5 --spikes-per-h 30
 //! --spike-ms 10:22`).
 //!

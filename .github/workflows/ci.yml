@@ -126,6 +126,16 @@ jobs:
         env:
           LD_LIBRARY_PATH: /opt/mxl/lib
           IT_OUT: ${{ runner.temp }}/it
+      - name: tests/integration/replaced.sh (source flows replaced under the same id)
+        run: tests/integration/replaced.sh
+        env:
+          LD_LIBRARY_PATH: /opt/mxl/lib
+          IT_OUT: ${{ runner.temp }}/it
+      - name: tests/integration/overlap.sh (two instances with the same settings)
+        run: tests/integration/overlap.sh
+        env:
+          LD_LIBRARY_PATH: /opt/mxl/lib
+          IT_OUT: ${{ runner.temp }}/it
       - name: tests/integration/mix.sh
         run: tests/integration/mix.sh
         env:

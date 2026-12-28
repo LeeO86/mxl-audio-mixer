@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn the_dsp_cpu_is_on_a_whole_core() {
-        // SMT pairs n and n+8, as on the small cluster's nodes.
+        // SMT pairs n and n+8, as on an 8-core CPU.
         let pairs = |c: usize| Some(vec![if c < 8 { c + 8 } else { c - 8 }]);
         // Half a core last (12's sibling 4 is not ours): the whole core's 11.
         assert_eq!(pick_dsp_cpu(&[3, 11, 12], pairs), Some(11));

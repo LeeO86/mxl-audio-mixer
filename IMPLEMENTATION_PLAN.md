@@ -14,13 +14,13 @@ current so that work can resume after an interruption.
 | M7 VAD, auto-level, auto-mix, ducking; the missing-sample split; ports 8190/3342 | done, **released in 1.1.0** (`ee2d06d`, 2026-10-14) |
 | M8a logic graphs | done, **released in 1.2.0** (`8e2aae6`, 2026-10-15); maintainers' hardware run 2026-10-15/16 (`docs/release-notes/1.2.0.md`) |
 | M8b logic editor complete (typed ports, all §11.1 blocks, macros, atomic API) | done (PRs 32, 33, 35), **released in 1.3.0** (2026-10-17; tag `v1.3.0` at `1d0188f`) |
-| M9 remote link (master/slave) | done (PRs 26, 27), with the platform readiness for the small cluster (PR 28): **released in 1.3.0** (2026-10-17; tag `v1.3.0` at `1d0188f`); maintainers' hardware runs 2026-10-16/17 on `cab382e` and the final candidate `bd720c3` (`docs/release-notes/1.3.0.md`) |
+| M9 remote link (master/slave) | done (PRs 26, 27), with the platform readiness for a small cluster (PR 28): **released in 1.3.0** (2026-10-17; tag `v1.3.0` at `1d0188f`); maintainers' hardware runs 2026-10-16/17 on `cab382e` and the final candidate `bd720c3` (`docs/release-notes/1.3.0.md`) |
 | 1.4.0 operator feedback (console C1–C12, DSP, views, input fixes F1/F2) | done (PRs 37–41), **released in 1.4.0** (2026-10-22; tag `v1.4.0` at `b34fe4a`); maintainers' hardware run 2026-10-22 on `8d27a5d` (`docs/release-notes/1.4.0.md`) |
-| 1.4.1 input fixes from test-all (late blocks, read wait, catch-up, MXL instances) | done (PR 44), **released in 1.4.1** (2026-10-22; tag `v1.4.1` at `c3d3f42`); lab runs on `b054b9f` (`docs/release-notes/1.4.1.md`) |
+| 1.4.1 input fixes from a test platform (late blocks, read wait, catch-up, MXL instances) | done (PR 44), **released in 1.4.1** (2026-10-22; tag `v1.4.1` at `c3d3f42`); lab runs on `b054b9f` (`docs/release-notes/1.4.1.md`) |
 | 1.4.2 start-up of the inputs (last delay per flow, start-up phase, first lags after 0.1 s) | done (PR 47), **released in 1.4.2** (2026-10-23; the tag commit is added after the tag); lab runs (`docs/release-notes/1.4.2.md`) |
 | 1.4.3 a re-created flow keeps its last lag (forget only on a route change) | done (PR 49), **released in 1.4.3** (2026-10-24) |
 | 1.5.0 operator feedback (console A1–A10, processing B1–B6, graph and virtual outputs C1–C7, logic D1–D4), Silero leak and loudness memory fixes, tolerant show loading | done (PRs 51–60), **released in 1.5.0** (2026-10-30; the tag commit is added after the tag); maintainers' lab run 2026-10-30 on `2710e38`/`2e710c8` (`docs/release-notes/1.5.0.md`) |
-| 1.6.0 operator feedback (console strip A1–A13, menus, selection and views B1–B11, processing and DSP C1–C8, outputs as inputs D1), remote-input dropouts and deadline misses (D2, D3; platform D-347) | done (PRs 66–71), **released in 1.6.0** (2026-11-06; tag `v1.6.0` = `508341e`); maintainers' lab run 2026-11-05 on `0efd0ca` (`docs/release-notes/1.6.0.md`) |
+| 1.6.0 operator feedback (console strip A1–A13, menus, selection and views B1–B11, processing and DSP C1–C8, outputs as inputs D1), remote-input dropouts and deadline misses (D2, D3) | done (PRs 66–71), **released in 1.6.0** (2026-11-06; tag `v1.6.0` = `508341e`); maintainers' lab run 2026-11-05 on `0efd0ca` (`docs/release-notes/1.6.0.md`) |
 | 1.7.0 operator feedback (console strip, menus and dialogs A1–A16, inputs, panner and A/B switching B1–B5, processing, taps and down-mix presets C1–C8, bus types, desk API and live UI D1–D6) and the owner's follow-ups | done (PRs 75–80), **released in 1.7.0** (2026-12-02; tag `v1.7.0` = `94cf959`); maintainers' lab run 2026-12-02 on `1dd5feb` (`docs/release-notes/1.7.0.md`) |
 | 1.7.1 web UI: a desk's fader moves show at once (the strips no longer redraw at the meter rate) | done (PR 83), **released in 1.7.1** (2026-12-02; tag `v1.7.1` = `d019935`); lab run 2026-12-02 (`docs/release-notes/1.7.1.md`) |
 | 1.7.2 web UI: the status is shown at once again (1.7.1 showed it once per frame and could undo a solo) | done (PR 86), **released in 1.7.2** (2026-12-02; tag `v1.7.2` = `9296f40`) (`docs/release-notes/1.7.2.md`) |
@@ -1774,9 +1774,9 @@ The far-side voices are mixed where the people are. `POST /api/v1/remotes/<id>/r
 | --- | --- | --- |
 | D139 | One gallery return for the whole far side, and one in-ear per voice that is the other local voices plus that return. The in-ears are not delay-compensated. The contribution left out of the return is chosen on the gallery desk, because those strips are the audio that arrived home. | The far-side discussion has to be mixed in the room. The gallery sends the other sources once, minus the far-side contribution, so the voices are not heard again after the trip. Per-person mix-minus of the gallery programme would be a feed per voice; one return plus local N-1 of the voices is the same result with one flow. |
 
-### Release 1.3.0: platform readiness (small cluster, 2026-10-16)
+### Release 1.3.0: platform readiness (a small cluster, 2026-10-16)
 
-The audit of main 09b5598 for the small cluster (no `full-pcpus-only`; the pod asks for whole CPUs; the shared MediaMTX).
+The audit of main 09b5598 for a small cluster (no `full-pcpus-only`; the pod asks for whole CPUs; the shared MediaMTX).
 
 | # | Decision | Reason |
 | --- | --- | --- |
@@ -2104,7 +2104,7 @@ by `web/tests/console.mjs` (in `tests/integration/ui.sh`), `ui.mjs` (auto-mix ti
 
 ### 1.4.0: DSP and formats (C10/P3, D1–D5)
 
-From the operators' feedback (Confluence "Feedback MXL Audio-Mixer", decided
+From the operators' feedback (decided
 2026-10-22): change a strip's or bus's format in operation, an adjustable down-mix,
 an M/S / width node, high- and low-pass bands in the EQ, a surround panner.
 
@@ -2175,7 +2175,7 @@ coefficients.
 
 ### 1.4.0: the views (R1–R5, P1, P2, P4–P8, T1–T4, L1, G1)
 
-The Confluence page "Feedback MXL Audio-Mixer", decided with the maintainer on
+The operators' feedback, decided with the maintainer on
 2026-10-22: the control room (R1–R4), the processing view (P1, P2, P4–P8; P3 is
 part B), routing (T1–T4), logic (L1) and graph (G1).
 
@@ -2196,13 +2196,13 @@ part B), routing (T1–T4), logic (L1) and graph (G1).
 | D227 | L1: a click on a block's row in the logic list (not on its fields or buttons) selects it in the graph (Ctrl or Cmd adds or removes it) and centres it when it is outside the view; the selected rows have a blue bar. | The reverse (graph → list) already worked. |
 | D228 | R5: a personal monitor has `follows_solo` (create and PATCH; default false, unlike a show monitor). While the control room has a PFL or AFL and the personal monitor has no solo of its own, it plays the control room's solo bus as a show monitor that follows solo does (the programme at `programme_db`); its own solo, while it has one, wins. The switch rewires its solo send (a plan swap with the usual fades), as its own solo did. Listen-back (talkback) does not change its source. | "My headphones" for an operator who wants to hear what the control room pre-listens without making their own solo. Off by default, so an existing personal monitor does not change. |
 
-### 1.4.0: input reading (F1, F2; D-263)
+### 1.4.0: input reading (F1, F2)
 
-From the test-all deployment of 1.3.0: at `MIXER_READ_OFFSET=2` six of seven inputs
+From the deployment of 1.3.0 on a test platform: at `MIXER_READ_OFFSET=2` six of seven inputs
 lost samples (gateway RX audio +290 016 in 30 s, browser-source audio +191 616), all
 counted as late, with 0 overruns and 0 re-opens, while the arrival lag read p50/p99/p99.9
 0.42 ms and the automatic delay stayed 0. With 20 ms everything was clean. On the
-fabrics mirrors of host-03 the automatic delay changed every 0.1–1 s (7.083 ↔ 9.583 ms),
+fabrics mirrors of another host the automatic delay changed every 0.1–1 s (7.083 ↔ 9.583 ms),
 each time with a fade.
 
 **Root cause (F1).** The DSP thread pushed an arrival lag (TAI now − head index) only in
@@ -2244,11 +2244,11 @@ settling):
 | --- | --- | --- | --- |
 | X33 | F2 "never more than one change per hold period" | Only decreases wait for the hold time; an increase is applied at once, also within a hold period. | An increase stops samples from being lost; holding it back would trade a fade for audible gaps. Increases cannot flap: the delay only goes down after a hold. |
 
-## 1.4.1: late blocks and the read wait (test-all, 1.4.0)
+## 1.4.1: late blocks and the read wait (a test platform, 1.4.0)
 
 Released in 1.4.1 (2026-10-22; PR 44).
 
-1.4.0 on test-all at `MIXER_READ_OFFSET=2` (10 min): the ST 2110 gateway inputs lost a
+1.4.0 on a test platform at `MIXER_READ_OFFSET=2` (10 min): the ST 2110 gateway inputs lost a
 whole block every 30–50 s (1718, 1112 and 1516 samples; 0 at offset 20 on 1.3.0), with
 automatic delays of 7.17–14 ms and no or few changes; at offset 20 a replay input over an
 RDMA mirror lost 388 and 97 samples to rare outliers above 20 ms (9 changes). And
@@ -2305,13 +2305,13 @@ the mixer's CPUs: a one-off, its 2 ms went again after 1 min.)
 | --- | --- | --- | --- |
 | X34 | "never below the highest lag that caused a miss within the hold time" | A one-off late block: a floor of one hold time. A recurring outlier: ten hold times, renewed by each recurrence. | Gateway outliers come every 30–50 s, longer than the 30 s hold: a floor of one hold time let the delay fall between two of them, and each outlier was lost again. The cost: a recurring outlier keeps up to its latency (e.g. 6 ms) for 5.5 min after its last occurrence. |
 
-## 1.4.2: start-up of the inputs (test-all, 1.4.1)
+## 1.4.2: start-up of the inputs (a test platform, 1.4.1)
 
 Released in 1.4.2 (2026-10-23; PR 47).
 
-1.4.1 on test-all at `MIXER_READ_OFFSET=2` lost samples only in the first 5 min after a
+1.4.1 on a test platform at `MIXER_READ_OFFSET=2` lost samples only in the first 5 min after a
 start, while the delays settled: 236 on each local gateway input, 5793 on the mirrored
-one (gateway-02 over RDMA), whose delay peaked at 74.9 ms and then fell to about 16 ms.
+one (another host over RDMA), whose delay peaked at 74.9 ms and then fell to about 16 ms.
 
 **What happened at a start (lab).** A new reader's lags counted only after 0.5 s of a
 head keeping real time (D239), so a batched writer read at delay 0 for half a second:
@@ -2342,7 +2342,7 @@ samples per input in the first 5 min):
 
 ## 1.5.0: graph, routing, virtual outputs, aliases (C1–C7)
 
-From the Confluence feedback page (2026-10-29), part C. `src/vout_api.rs`,
+From the operators' feedback (2026-10-29), part C. `src/vout_api.rs`,
 `src/sources.rs`, `src/mix/model.rs` (`OutputSource`, `VirtualRoute`,
 `virtual_outputs`), `src/mix/compile.rs` (virtual outputs after the monitors),
 `src/config.rs`, `src/outputs.rs`; `web/src/components/GraphTab.vue`,
@@ -2378,7 +2378,7 @@ From the operator feedback of 2026-10-29 (Logic view).
 | D245 | "Copy logic to" copies the open graph's blocks and cables, read from the server, into a new graph (`POST /api/v1/logic`, "<name> copy" with the name cut to 64 characters, dry run) or into another graph (one batch with its revision; new `<type>-<n>` ids only where they clash, also for paste (supersedes D176's new ids for every block), so `POST …/trigger/<block>` keeps working, placed below its blocks; one undo step in that graph; a live target asks first like paste). Then that graph opens. | Whole logics are reused across graphs; select-all and paste was not found and needs two graphs open in turn. |
 | D246 | Supersedes D182's "asked before the block is made": every block lands where it is dropped. A webhook's URL is a target like a strip (`""` valid, a warning, never posts) chosen in the list; a TSL out's index too (D247). | The question appeared above the canvas, away from the drop, and the block was only made after "Add": "webhook and TSL out cannot be dragged in". |
 | D247 | A `tsl-out` starts without an index (`index: null`, a target not chosen: valid, inert, a warning; a 1.4 show has a number). Two `tsl-out` blocks of the show (any graph or macro definition) on one index get a warning each, not an error: a copied graph must save, and only running graphs write the display. | A fresh index 0 and a copy kept the same index, and two blocks would fight over one display. |
-| D248 | D4: `set-route` (`input` from 1, `output` a virtual output's id, its `MIXER_OUTPUTS` key else the slot number as text; both `null` until chosen) is a value action on a boolean: on sets the slot's source to `{"input": n}` (the output's format, channel for channel); off clears the slot only while it still has that input, so a source chosen since by hand or by another route stays (Adrian: off = clear). It waits for the change lock like publish (it rewires the plan). Two route blocks on one output in one graph or macro are an error; in different graphs a warning each (a copy must save; one graph runs at a time in practice). | The operator switches an input onto a production output from a tally or a soft key; clearing unconditionally could silence a program output someone set meanwhile. |
+| D248 | D4: `set-route` (`input` from 1, `output` a virtual output's id, its `MIXER_OUTPUTS` key else the slot number as text; both `null` until chosen) is a value action on a boolean: on sets the slot's source to `{"input": n}` (the output's format, channel for channel); off clears the slot only while it still has that input, so a source chosen since by hand or by another route stays (the owner: off = clear). It waits for the change lock like publish (it rewires the plan). Two route blocks on one output in one graph or macro are an error; in different graphs a warning each (a copy must save; one graph runs at a time in practice). | The operator switches an input onto a production output from a tally or a soft key; clearing unconditionally could silence a program output someone set meanwhile. |
 ## 1.5.0: operator feedback
 
 From the operators' feedback page (2026-10-29); the IDs (A console, B processing, C graph,
@@ -2409,7 +2409,7 @@ tests (`panner_lifts_into_the_height_layer`, `surround_panner_lifts_into_a_heigh
 
 ## 1.5.0: processing view and DSP (B1–B6)
 
-From the operators' feedback (Confluence "Feedback MXL Audio-Mixer", scope of
+From the operators' feedback (scope of
 2026-10-29, part B): copy and paste of units, every band's gain reduction, a leveler
 for buses, a flow view with endpoints, the spread of the surround panner, a
 surround panner per send.
@@ -2446,7 +2446,7 @@ surround panner per send.
 
 ## 1.6.0: processing and DSP (C1–C8)
 
-From the operators' feedback (Confluence "Feedback MXL Audio-Mixer", scope of
+From the operators' feedback (scope of
 2026-11-05, part C): the processing view's header and colours, units after the
 fader, an insert with MXL send and return, direct outs and the automixer as blocks,
 send taps in the flow, down-mix matrices from `downmix.json`.
@@ -2518,7 +2518,7 @@ moved it to `mix.json.bad` and the mixer started with an empty mix.
 
 ## 1.6.0: console menus, selection, views (B1–B11)
 
-From the operators' feedback (Confluence "Feedback MXL Audio-Mixer", scope of
+From the operators' feedback (scope of
 2026-11-05, part B).
 
 #### What exists
@@ -2590,7 +2590,7 @@ block); the model in `src/mix/model.rs` (`Strip.surround`, `members`, `unlinked`
   patches.
 - `src/inputs.rs`: `DelayHold` over a window of per-second peaks; `DelayPolicy`
   (window, margin, hold); status and metrics `worst_lag_ms`, `delay_changes`,
-  `late_events`; the D-347 simulation (`d347_replicated_flow`, ignored) and
+  `late_events`; the simulation of a replicated flow (`long_tail_replicated_flow`, ignored) and
   `mxl-mixer-tone --jitter-ms` for the lab.
 - `src/engine/dsp.rs`, `src/timing.rs`, `src/ops.rs`: one miss per skipped block,
   `dsp_wake_late_seconds`, the DSP thread's page faults and context switches;
@@ -2600,7 +2600,7 @@ block); the model in `src/mix/model.rs` (`Strip.surround`, `members`, `unlinked`
 
 | ID | Decision | Reason |
 | --- | --- | --- |
-| D310 | The automatic delay covers the worst arrival lag of the last `MIXER_INPUT_DELAY_WINDOW_S` (300 s, per-second peaks) plus `MIXER_INPUT_DELAY_MARGIN_MS` (1 ms) and `MIXER_INPUT_DELAY_MARGIN_PCT` (20 %) of that lag above the read offset. Up at once when less than half the margin is left or a block was late; down when the window's worst stayed 1 ms lower for a hold time, at most once per hold time. Start-up: 5 s window and hold for 60 s, ended by a second late event or a lag that needs about the seeded delay. Replaces the short/recurring floors of D235/D236. | D-347: a replicated flow with a long tail (p50 11, p99 20, p99.9 25 ms) lost a block for every new spike above p99.9 + 1 ms (lab and simulation: about 30 per hour at 33 ms). The worst of 5 min with a margin that grows with the lag loses under one per hour at about +9 ms (curve in the 1.6.0 notes); a local input's worst is about its p99.9 and its margin about 1 ms, so its delay stays. |
+| D310 | The automatic delay covers the worst arrival lag of the last `MIXER_INPUT_DELAY_WINDOW_S` (300 s, per-second peaks) plus `MIXER_INPUT_DELAY_MARGIN_MS` (1 ms) and `MIXER_INPUT_DELAY_MARGIN_PCT` (20 %) of that lag above the read offset. Up at once when less than half the margin is left or a block was late; down when the window's worst stayed 1 ms lower for a hold time, at most once per hold time. Start-up: 5 s window and hold for 60 s, ended by a second late event or a lag that needs about the seeded delay. Replaces the short/recurring floors of D235/D236. | A replicated flow with a long tail (p50 11, p99 20, p99.9 25 ms) lost a block for every new spike above p99.9 + 1 ms (lab and simulation: about 30 per hour at 33 ms). The worst of 5 min with a margin that grows with the lag loses under one per hour at about +9 ms (curve in the 1.6.0 notes); a local input's worst is about its p99.9 and its margin about 1 ms, so its delay stays. |
 | D311 | `dsp_deadline_misses_total` counts the blocks skipped (silence), once each; how late the thread woke is a histogram of its own. The process takes a local memory policy at start (`MIXER_NUMA_LOCAL`). | A wake more than a block late always skips the next block, which was counted too: every stall counted twice (the "pairs" of the 1.5.0 lab). The mixer's block takes ≤ 1 ms of the 2 ms in the lab: misses are the DSP thread not run in time; the new metrics tell scheduling from work, preemptions and page faults. Automatic NUMA balancing gave the DSP thread 12 000 hinting faults and moved 79 of its pages in its first minutes; with the policy none. |
 | D312 | Outputs are strip inputs inside the mix (no MXL round trip, no extra delay); a virtual output as input reads its source channel for channel (a monitor cannot feed a strip: monitors come after every signal). Loops are refused, never delayed (the owner). An input routed to an own flow that carries it is refused: at the UI route, at an IS-05 activation (the handler rejects it: 500 with the reason) and at every later mix change (`Control::stage`). Channels of one strip that arrive with different latencies are delayed to the latest. A rollback to 1.5.1 saves such channels as `null` with `patch_exact` beside (1.5.1's untagged patch cannot be repaired). An insert (C4) send → outside device → return input is never refused: the return is an MXL input, no edge of the mix, and an insert send flow is no signal of the mix. | The owner wants every output available as an input "directly"; through MXL the 1.5.1 timestamps would make such a loop raise its own delay up to the maximum. |
 

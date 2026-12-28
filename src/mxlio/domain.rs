@@ -81,6 +81,21 @@ pub fn scan(scan_path: &Path, own: &Path) -> Vec<Domain> {
     found
 }
 
+/// The directories directly below `root` whose domain id is `id`, sorted by path.
+pub fn with_id(root: &Path, id: Uuid) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| read_def(p).is_some_and(|d| d.id == id))
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    dirs
+}
+
 /// The own output domain after [`ensure_output_domain`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputDomain {
@@ -94,27 +109,6 @@ pub struct OutputDomain {
     pub foreign: bool,
 }
 
-/// Why [`ensure_output_domain`] failed, and whether it had already written
-/// `domain_def.json` (a failed start then removes the domain again).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DomainError {
-    pub message: String,
-    pub created: bool,
-}
-
-impl std::fmt::Display for DomainError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-fn failed(message: String) -> DomainError {
-    DomainError {
-        message,
-        created: false,
-    }
-}
-
 /// Create the own output domain once (G2). An existing `domain_def.json` is never
 /// overwritten: with another id, that id is kept and a warning logged.
 /// `options.json` is written only when missing. Both appear atomically and only
@@ -125,20 +119,17 @@ pub fn ensure_output_domain(
     id: Uuid,
     label: &str,
     history_ns: u64,
-) -> Result<OutputDomain, DomainError> {
+) -> Result<OutputDomain, String> {
     if dir.parent().is_none() {
-        return Err(failed(format!(
-            "{} cannot be an output domain",
-            dir.display()
-        )));
+        return Err(format!("{} cannot be an output domain", dir.display()));
     }
-    std::fs::create_dir_all(dir).map_err(|e| failed(format!("create {}: {e}", dir.display())))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let def = dir.join("domain_def.json");
     // One read decides: a definition that appears between two checks (another
     // writer creating the domain) must not look invalid.
     let existing = match read_existing(dir) {
         Existing::Valid(existing) => existing,
-        Existing::Invalid(why) => return Err(failed(why)),
+        Existing::Invalid(why) => return Err(why),
         Existing::Missing => {
             let body = serde_json::json!({
                 "id": id.to_string(),
@@ -146,9 +137,7 @@ pub fn ensure_output_domain(
                 "description": format!("{label} MXL audio mixer output domain"),
                 "tags": {}
             });
-            if write_new(&def, &serde_json::to_vec_pretty(&body).unwrap_or_default())
-                .map_err(failed)?
-            {
+            if write_new(&def, &serde_json::to_vec_pretty(&body).unwrap_or_default())? {
                 return finish(
                     dir,
                     history_ns,
@@ -162,14 +151,14 @@ pub fn ensure_output_domain(
             // Another process wrote it first.
             match read_existing(dir) {
                 Existing::Valid(existing) => existing,
-                Existing::Invalid(why) => return Err(failed(why)),
-                Existing::Missing => return Err(failed(format!("{} disappeared", def.display()))),
+                Existing::Invalid(why) => return Err(why),
+                Existing::Missing => return Err(format!("{} disappeared", def.display())),
             }
         }
     };
     let foreign = existing.id != id;
     if foreign {
-        tracing::warn!(
+        tracing::error!(
             "{} already has id {}, not {id}; keeping {} and not overwriting it",
             def.display(),
             existing.id,
@@ -187,14 +176,11 @@ pub fn ensure_output_domain(
     )
 }
 
-fn finish(dir: &Path, history_ns: u64, domain: OutputDomain) -> Result<OutputDomain, DomainError> {
+fn finish(dir: &Path, history_ns: u64, domain: OutputDomain) -> Result<OutputDomain, String> {
     let options = dir.join("options.json");
     if !options.exists() {
         let body = serde_json::json!({"urn:x-mxl:option:history_duration/v1.0": history_ns});
-        write_new(&options, body.to_string().as_bytes()).map_err(|message| DomainError {
-            message,
-            created: domain.created,
-        })?;
+        write_new(&options, body.to_string().as_bytes())?;
     }
     Ok(domain)
 }
@@ -245,14 +231,54 @@ pub fn check_scan_path(scan_path: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether a process writes a flow of the domain: libmxl's writers hold a shared
+/// lock on the flow's data file, readers none. Own writers must be closed first.
+pub fn has_active_writer(dir: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "mxl-flow"))
+            .filter_map(|p| std::fs::File::open(p.join("data")).ok())
+            // SAFETY: plain system call on an open descriptor; closing it unlocks.
+            .any(|f| unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0)
+    })
+}
+
 /// Remove the own output domain (G8 with `MXL_CLEANUP_ON_EXIT`). Refuses
-/// anything but a direct child of the scan path.
-pub fn remove_output_domain(dir: &Path, scan_path: &Path) -> Result<(), String> {
+/// anything but a direct child of the scan path, a directory that has another
+/// domain id by now, and one with another domain inside.
+pub fn remove_output_domain(dir: &Path, scan_path: &Path, id: Uuid) -> Result<(), String> {
     if !is_child_of(dir, scan_path) {
         return Err(format!(
             "refusing to remove {}: not a directory directly below {}",
             dir.display(),
             scan_path.display()
+        ));
+    }
+    match read_existing(dir) {
+        Existing::Valid(d) if d.id != id => {
+            return Err(format!(
+                "refusing to remove {}: its domain id is {}, not {id}",
+                dir.display(),
+                d.id
+            ))
+        }
+        Existing::Invalid(why) => return Err(format!("refusing to remove it: {why}")),
+        _ => {}
+    }
+    let inner = std::fs::read_dir(dir).ok().and_then(|entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.join("domain_def.json").exists())
+    });
+    if let Some(inner) = inner {
+        return Err(format!(
+            "refusing to remove {}: {} is a domain",
+            dir.display(),
+            inner.display()
         ));
     }
     match std::fs::remove_dir_all(dir) {
@@ -316,10 +342,7 @@ mod tests {
         std::fs::create_dir_all(&bad).unwrap();
         std::fs::write(bad.join("domain_def.json"), "{").unwrap();
         let e = ensure_output_domain(&bad, id, "Mixer", 1).unwrap_err();
-        assert!(
-            e.message.contains("not a valid domain definition") && !e.created,
-            "{e}"
-        );
+        assert!(e.contains("not a valid domain definition"), "{e}");
         assert_eq!(
             std::fs::read_to_string(bad.join("domain_def.json")).unwrap(),
             "{"
@@ -344,16 +367,50 @@ mod tests {
         let found = scan(root.path(), &own);
         assert_eq!(found.len(), 2);
         assert!(found.iter().any(|d| d.id == mid) && found.iter().any(|d| d.id == oid));
-        remove_output_domain(&own, root.path()).unwrap();
+        remove_output_domain(&own, root.path(), oid).unwrap();
         assert!(!own.exists());
-        assert!(remove_output_domain(root.path(), root.path()).is_err());
+        assert!(remove_output_domain(root.path(), root.path(), oid).is_err());
         // Only a direct child of the scan path is ever removed.
         let nested = root.path().join("a").join("b");
         std::fs::create_dir_all(&nested).unwrap();
-        assert!(remove_output_domain(&nested, root.path()).is_err());
-        assert!(remove_output_domain(root.path().parent().unwrap(), root.path()).is_err());
-        assert!(remove_output_domain(Path::new("relative"), Path::new("")).is_err());
+        assert!(remove_output_domain(&nested, root.path(), oid).is_err());
+        assert!(remove_output_domain(root.path().parent().unwrap(), root.path(), oid).is_err());
+        assert!(remove_output_domain(Path::new("relative"), Path::new(""), oid).is_err());
         assert!(nested.exists());
+    }
+
+    #[test]
+    fn only_the_own_domain_is_removed_and_a_domain_id_can_be_there_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (a, b) = (root.path().join("a"), root.path().join("b"));
+        for (dir, id) in [(&a, id), (&b, id), (&root.path().join("c"), other)] {
+            ensure_output_domain(dir, id, "x", 1).unwrap();
+        }
+        assert_eq!(with_id(root.path(), id), [a.clone(), b.clone()]);
+        // Another id by now, or a domain inside: it stays.
+        assert!(remove_output_domain(&a, root.path(), other).is_err());
+        ensure_output_domain(&a.join("inner"), other, "x", 1).unwrap();
+        assert!(remove_output_domain(&a, root.path(), id).is_err());
+        assert!(a.join("inner/domain_def.json").exists());
+        remove_output_domain(&b, root.path(), id).unwrap();
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn an_active_writer_is_seen_by_its_lock() {
+        use std::os::fd::AsRawFd;
+        let root = tempfile::tempdir().unwrap();
+        assert!(!has_active_writer(&root.path().join("missing")));
+        let flow = root.path().join("a.mxl-flow");
+        std::fs::create_dir(&flow).unwrap();
+        let data = std::fs::File::create(flow.join("data")).unwrap();
+        assert!(!has_active_writer(root.path()));
+        // SAFETY: plain system call on an open descriptor.
+        assert_eq!(unsafe { libc::flock(data.as_raw_fd(), libc::LOCK_SH) }, 0);
+        assert!(has_active_writer(root.path()));
+        drop(data);
+        assert!(!has_active_writer(root.path()));
     }
 
     #[test]
@@ -386,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn read_errors_are_reported_and_a_half_made_domain_is_marked() {
+    fn read_and_write_errors_are_reported() {
         use std::os::unix::fs::PermissionsExt;
         if unsafe { libc::geteuid() } == 0 {
             return; // root reads and writes regardless of the mode bits
@@ -402,12 +459,8 @@ mod tests {
         )
         .unwrap();
         let e = ensure_output_domain(&dir, Uuid::new_v4(), "Mixer", 1).unwrap_err();
-        assert!(
-            e.message.contains("cannot read") && e.message.contains("ermission"),
-            "{e}"
-        );
-        // options.json cannot be written after this call wrote domain_def.json
-        // (a read-only directory): the error keeps created, for the clean-up.
+        assert!(e.contains("cannot read") && e.contains("ermission"), "{e}");
+        // options.json cannot be written (a read-only directory).
         let dir = root.path().join("half");
         std::fs::create_dir_all(&dir).unwrap();
         let domain = OutputDomain {
@@ -418,7 +471,7 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let e = finish(&dir, 1, domain).unwrap_err();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(e.created, "{e}");
+        assert!(e.contains("options.json"), "{e}");
     }
 
     #[test]

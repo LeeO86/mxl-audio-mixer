@@ -10,7 +10,7 @@ Part of [mxl-stack](https://github.com/LeeO86/mxl-stack), a collection of open-s
 ![mxl-audio-mixer console: four stereo strips and a PGM bus](assets/web-ui.png)
 
 **Status: 1.7.3 released** (2026-12-03; a late input block is concealed instead of holding the last sample); 1.7.2 (2026-12-02; the web UI shows the status at once again); 1.7.1 (2026-12-02; a desk's fader moves show at once in the web UI); 1.7.0 (2026-12-02; the operators' third feedback round: console strip, menus and dialogs, inputs and A/B input switching, processing, taps and down-mix presets, bus types, the desk API and the live web UI; the auto gain after the fader on new strips); 1.6.0 (2026-11-06; the operators' second feedback round: console strip, menus, selection and views, processing and DSP, outputs as inputs; the remote-input dropouts and the deadline-miss count); 1.5.1 (2026-10-31; outputs keep the input timestamps, a behaviour change for readers of mixer outputs); 1.5.0 (2026-10-30; the operators' feedback: console, meters and MIDI, processing and DSP, graph, routing and the designer's virtual outputs, logic; the Silero and loudness memory fixes; tolerant show loading); 1.4.3 (2026-10-24; a re-created flow keeps its last lag); 1.4.2 (2026-10-23; a smoother start of the inputs); 1.4.1
-(2026-10-22; the input fixes from test-all: late blocks raise the delay, one read wait
+(2026-10-22; the input fixes from a test platform: late blocks raise the delay, one read wait
 per block, catch-up and re-open fixes); 1.4.0 (2026-10-22; the
 operators' feedback on the console, DSP and formats, and views, and the input reading fixes); 1.3.0 (2026-10-17; §19: milestone 9,
 the remote link, and the complete logic editor), 1.0.0, 1.1.0 and 1.2.0 before it (milestones 0–8; notes in
@@ -396,6 +396,19 @@ On the platform: the MXL root at `/Volumes/mxl` (hostPath), a writable `/config`
 the pod IP in `NMOS_HOST_ADDRESS`, the registry in `NMOS_REGISTRY_ADDRESS` /
 `NMOS_REGISTRY_PORT`, and the node's kernel TAI offset set (CLOCK_TAI = UTC + 37 s).
 
+How it meets the media function contract: [`docs/contract-conformance.md`](docs/contract-conformance.md).
+No GPU is used.
+
+**Shared memory.** Every published output and virtual output is one `audio/float32`
+flow in the own domain, written by the mixer and counted towards its container: about
+80 KiB per channel at the default history of 200 ms (stereo 160 KiB, 8 channels
+620 KiB), in proportion to `MXL_HISTORY_DURATION_NS`.
+
+**State files** in `MIXER_STATE_DIR`: `mix.json` (the mix), `inputs.json` (labels and
+delays of the inputs), `connections.json` (active IS-05 connections) and `history/`
+(the show history) are the operator state to save. `input-delays.json` (the last
+automatic delays) and `mediamtx.yml` (made at the start) can be left out.
+
 **CPUs.** Guaranteed QoS (requests = limits) with an **even** number of whole CPUs
 on a node with the static CPU manager: prefer `"4"` (two physical cores); `"2"`
 (one core) is the minimum and has not been measured on hardware. The DSP thread
@@ -448,7 +461,10 @@ the log (without the URL's credentials, query and fragment). Its HTTP trigger
 (`POST /api/v1/logic/<graph>/trigger/<block>`) is part of the same API, so it has
 no authentication either: anyone who reaches the web port can fire it. Give an
 outside system that should fire one a path through the platform's ingress with
-its own authentication, not the web port itself.
+its own authentication, not the web port itself. Each of the two ports holds at most
+256 connections: then the one that waits longest for a request is closed for a new one
+(a WebSocket or a request in work never). A new connection has 10 s for its first
+request.
 
 ## Settings
 
@@ -479,9 +495,9 @@ token.
 | `NMOS_DNS_SD` | false | mDNS/DNS-SD browsing and advertisement (needs a build with the dns-sd feature). |
 | `MXL_DOMAIN_SCAN_PATH` | /Volumes/mxl | Parent of the MXL domain directories (an existing absolute directory, else exit 78); input domains (mirrors included) are found below it. |
 | `MXL_OUTPUT_DOMAIN_DIR` | <scan path>/mixer-<first 8 hex of the domain id> | The mixer's own output domain, a directory directly below the scan path (else exit 78). Created if missing; the only directory MXL_CLEANUP_ON_EXIT removes. |
-| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (a warning), never overwritten. |
+| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (an error in the log), never overwritten. |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | history_duration written into a new output domain. |
-| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not a pre-existing domain whose id was kept). |
+| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not one that has another domain id, a domain inside or a flow that another process writes). |
 | `SHUTDOWN_TIMEOUT_S` | 10 | Time for the SIGTERM sequence (1–120). |
 | `MIXER_CONFIG_FILE` | unset | JSON file with any of these settings (environment wins). |
 | `MIXER_STATE_DIR` | /config | Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. |
@@ -494,7 +510,7 @@ token.
 | `MIXER_OUTPUT_COMMIT_SAMPLES` | one block | Samples per MXL commit of an output (a multiple of the block size). |
 | `MIXER_RT_PRIORITY` | off | SCHED_FIFO priority of the DSP thread, 1–49 (needs CAP_SYS_NICE). |
 | `MIXER_NUMA_LOCAL` | true | true: the process takes a local memory policy at start, which keeps the kernel's automatic NUMA balancing from faulting and moving the DSP thread's pages (set_mempolicy; needs CAP_SYS_NICE under the default seccomp profile). |
-| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. |
+| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. After 1 s without new samples the input also looks every second (after 10 s every 2 s) for its flow in the other directories with the same domain id (an origin and its mirror) and reads the one that is written now. It stays on that one, with its delay, also when the first is written again. |
 | `MIXER_INPUT_DELAY_MAX_MS` | 150 | Upper limit of an input's automatic extra delay. |
 | `MIXER_INPUT_DELAY_HOLD_S` | 30 | An automatic delay goes down only after the measured need stayed at least 1 ms lower for this long, and at most once per this time; it goes up at once. |
 | `MIXER_INPUT_DELAY_WINDOW_S` | 300 | An automatic delay covers the worst arrival lag of this window (seconds) plus MIXER_INPUT_DELAY_MARGIN_MS: after a spike it stays up this long (plus the hold time). |
@@ -778,7 +794,7 @@ an id gets `strip-<n>` or `bus-<n>`.
   preset** (below) maps it.
 - **Down-mix presets** (1.7.0, C8; `settings.downmixes`): named matrices for every
   pair of formats, `{"id", "name", "matrices"}`, starting from the reference rules
-  (Adrian's `downmix.json`, `assets/downmix.json`: for each source channel the first
+  (the owner's `downmix.json`, `assets/downmix.json`: for each source channel the first
   alternative whose channels the target has; 5.1's Ls / Rs are its Lrs / Rrs, mono is
   C); `matrices` the edited pairs `{"from", "to", "gains_db": [[...]]}` (rows the
   target's channels, columns the source's; −60 … +10 dB or `"-inf"`). They apply
@@ -1207,7 +1223,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET /widgets`, `GET /widget/<id>` | operator-screen widgets (above) |
 | `GET /api/v1/events` (WebSocket) | live updates, below |
 | `GET /livez` | 200 while the process runs; never depends on the registry |
-| `GET /readyz` | 200 when the engine runs and, with a registry, the node is registered and listed by the Query API; JSON details incl. `timing_trusted` |
+| `GET /readyz` | 200 when the engine runs, the output flows existed and, with a registry, the node was registered (listed by the Query API) at least once since the start; before that 503 with a `reason`. A registry lost later does not change the code: `nmos_registered` is false then. JSON details incl. `timing_trusted` |
 | `GET /metrics` | Prometheus text, prefix `mxl_audio_mixer_` |
 | `GET /api/v1/status` | version, readiness, NMOS, MXL domain, DSP, every input, the mix's size, every output, `load_warnings` (what loading `mix.json` dropped, D279; usually empty) |
 | `GET /api/v1/config` | every setting: value, origin (`environment`, `file`, `default`), default, description |
@@ -1317,7 +1333,7 @@ the control engine did not get), `signals`,
 `output_write_delay_ms{output}` (the read offset a reader of the output needs at least),
 `virtual_output_routed{slot,output,label}` (`output`: key or slot; 1 with a source, 0 silent), `loudness_lufs{signal,window}` (window
 `momentary`, `short-term`, `integrated`), `true_peak_dbtp{signal}`,
-`timing_trusted`, `tally_packets_total`, `vad_active{signal}`, `preview_state{path}` (0 idle, 1
+`build_info{version,mxl_revision}`, `timing_trusted`, `nmos_registered` (1 while the node is registered with the registry), `tally_packets_total`, `vad_active{signal}`, `preview_state{path}` (0 idle, 1
 connecting, 2 publishing), `preview_readers{path}`, `preview_child_restarts_total`,
 and per input: `input_state`,
 `input_lag_ms`, `input_arrival_lag_ms` (quantiles 0.5, 0.99, 0.999),
@@ -1338,7 +1354,9 @@ test set with `EBU_TEST_SET`, see `docs/development.md`),
 `tests/integration/lifecycle.sh` (G14: start, ready, SIGTERM,
 exit 143, deregistered, own domain removed; connections survive a restart),
 `tests/integration/inputs.sh` (§17: activation before the flow exists, stalled and
-re-created writers, a writer 30 ms late), `tests/integration/mix.sh` (the mix
+re-created writers, a writer 30 ms late), `tests/integration/replaced.sh` (a source flow
+that pauses, goes away with or without its domain, or is replaced under the same id;
+an activation with unchanged parameters), `tests/integration/mix.sh` (the mix
 end to end: sample-exact output checks with `mxl-mixer-probe`, plan swaps that
 leave other paths untouched, meters, the NMOS sender, a restart with a downstream
 reader, unpublish, loop rejection, a subgroup as a label, a deleted bus's

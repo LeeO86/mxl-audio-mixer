@@ -36,7 +36,7 @@ spec:
         supplementalGroups: [1000]
       containers:
         - name: mixer
-          image: ghcr.io/leeo86/mxl-audio-mixer:1.3.0
+          image: ghcr.io/leeo86/mxl-audio-mixer:1.7.3
           imagePullPolicy: IfNotPresent
           ports:
             - name: web

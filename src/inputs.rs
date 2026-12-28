@@ -28,6 +28,13 @@ const STARTUP: Duration = Duration::from_secs(60);
 const STARTUP_HOLD: Duration = Duration::from_secs(5);
 /// Lag samples needed before the first automatic setting: one second of blocks.
 const MIN_LAG_SECONDS: u64 = 1;
+/// An input without new samples for this long looks this often for its flow in
+/// another directory with the same domain id.
+const SEARCH_EVERY: Duration = Duration::from_secs(1);
+/// After [`SEARCH_FAST`] without new samples it looks less often: each look at a
+/// dead copy makes an MXL instance (an inotify instance and a thread).
+const SEARCH_EVERY_SLOW: Duration = Duration::from_secs(2);
+const SEARCH_FAST: Duration = Duration::from_secs(10);
 const LAG_BUCKET_SAMPLES: u32 = 4; // 83 µs resolution
 
 /// §15 `input_state`: 0 unrouted, 1 waiting, 2 running, 3 stalled.
@@ -85,6 +92,8 @@ impl InputConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     pub domain: PathBuf,
+    /// The id of that domain; another directory can have it too (a mirror).
+    pub domain_id: Option<Uuid>,
     pub flow: Uuid,
 }
 
@@ -115,7 +124,7 @@ impl DelayPolicy {
     }
 }
 
-/// The automatic delay (D-347, D310): it covers the worst arrival lag of the
+/// The automatic delay (D310): it covers the worst arrival lag of the
 /// last [`DelayPolicy::window`] (5 min by default) plus a margin. It goes up at
 /// once when less than half the margin is left above a block's lag (or a block
 /// was late); it goes down only when the worst lag of the window has been at
@@ -272,6 +281,15 @@ impl DelayHold {
     }
 }
 
+/// How often an input that has been silent for `silent` looks for its flow.
+fn search_every(silent: Duration) -> Duration {
+    if silent < SEARCH_FAST {
+        SEARCH_EVERY
+    } else {
+        SEARCH_EVERY_SLOW
+    }
+}
+
 /// A sliding window of arrival lags as per-second histograms.
 struct LagWindow {
     seconds: VecDeque<(Instant, Vec<u32>, u64)>,
@@ -357,6 +375,10 @@ struct Slot {
     config: InputConfig,
     state: State,
     route: Option<Route>,
+    /// The directory read: the route's, or another one with its domain id that
+    /// has the live flow.
+    dir: PathBuf,
+    searched: Option<Instant>,
     inode: Option<u64>,
     last_head: u64,
     head_changed: Instant,
@@ -470,6 +492,8 @@ impl Inputs {
                     .unwrap_or_else(|| InputConfig::default_for(i)),
                 state: State::Unrouted,
                 route: None,
+                dir: PathBuf::new(),
+                searched: None,
                 inode: None,
                 last_head: 0,
                 head_changed: now,
@@ -575,6 +599,9 @@ impl Inputs {
             engine.send(Command::SetDelay { index, samples: 0 });
         }
         let slot = &mut self.slots[index];
+        slot.dir = route.as_ref().map(|r| r.domain.clone()).unwrap_or_default();
+        slot.searched = None;
+        slot.head_changed = Instant::now();
         slot.route = route;
         slot.inode = None;
         slot.lag.clear();
@@ -590,12 +617,39 @@ impl Inputs {
         }
     }
 
+    /// No signal: the domain id can exist twice below the MXL root (a source moved
+    /// to or from this host, its mirror stays). Take the directory in which the
+    /// flow is written now; that it exists there is not enough.
+    fn search(&mut self, engine: &mut Engine, index: usize, now: Instant) {
+        let slot = &mut self.slots[index];
+        let every = search_every(now.duration_since(slot.head_changed));
+        if slot.searched.is_some_and(|t| now.duration_since(t) < every) {
+            return;
+        }
+        slot.searched = Some(now);
+        let Some(route) = slot.route.clone() else {
+            return;
+        };
+        let (Some(id), Some(root)) = (route.domain_id, route.domain.parent()) else {
+            return;
+        };
+        let dir = mxlio::domain::with_id(root, id)
+            .into_iter()
+            .find(|d| *d != slot.dir && mxlio::is_live(&self.api, d, route.flow));
+        if let Some(dir) = dir {
+            tracing::info!(input = index + 1, flow = %route.flow, "input flow found in {}", dir.display());
+            slot.dir = dir;
+            self.try_open(engine, index);
+        }
+    }
+
     fn try_open(&mut self, engine: &mut Engine, index: usize) -> bool {
         let Some(route) = self.slots[index].route.clone() else {
             return false;
         };
+        let dir = self.slots[index].dir.clone();
         // No flow (yet): nothing to open, no instance made and dropped per tick.
-        let Some(inode) = mxlio::flow_inode(&route.domain, route.flow) else {
+        let Some(inode) = mxlio::flow_inode(&dir, route.flow) else {
             return false;
         };
         // One instance per flow generation (flow id and data-file inode): libmxl
@@ -609,23 +663,21 @@ impl Inputs {
         let key = (route.flow, inode);
         let instance = match self.instances.get(&key) {
             Some(instance) => instance.clone(),
-            None => {
-                match MxlInstance::new(self.api.clone(), &route.domain.display().to_string(), "") {
-                    Ok(instance) => {
-                        self.instances.insert(key, instance.clone());
-                        instance
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            input = index + 1,
-                            "cannot create an MXL instance for {} ({err}); each flow generation \
-                         read needs one (an inotify instance: check fs.inotify.max_user_instances)",
-                            route.domain.display()
-                        );
-                        return false;
-                    }
+            None => match MxlInstance::new(self.api.clone(), &dir.display().to_string(), "") {
+                Ok(instance) => {
+                    self.instances.insert(key, instance.clone());
+                    instance
                 }
-            }
+                Err(err) => {
+                    tracing::error!(
+                        input = index + 1,
+                        "cannot create an MXL instance for {} ({err}); each flow generation \
+                         read needs one (an inotify instance: check fs.inotify.max_user_instances)",
+                        dir.display()
+                    );
+                    return false;
+                }
+            },
         };
         let opened = mxlio::open_reader(&instance, route.flow);
         drop(instance);
@@ -717,6 +769,11 @@ impl Inputs {
                 });
             slot.late_events += u64::from(late && !slot.late_before);
             slot.late_before = late;
+            let slot = &self.slots[i];
+            if slot.state == State::Waiting || now.duration_since(slot.head_changed) >= SEARCH_EVERY
+            {
+                self.search(engine, i, now);
+            }
             match self.slots[i].state {
                 State::Unrouted => {}
                 State::Waiting => {
@@ -747,7 +804,7 @@ impl Inputs {
         let Some(route) = self.slots[i].route.clone() else {
             return;
         };
-        let inode = mxlio::flow_inode(&route.domain, route.flow);
+        let inode = mxlio::flow_inode(&self.slots[i].dir, route.flow);
         if inode.is_none() {
             tracing::info!(input = i + 1, flow = %route.flow, "input_flow_gone: waiting for the flow");
             engine.send(Command::ClearInput {
@@ -928,7 +985,7 @@ impl Inputs {
                     label: s.config.label.clone(),
                     state: s.state,
                     flow: s.route.as_ref().map(|r| r.flow),
-                    domain: s.route.as_ref().map(|r| r.domain.display().to_string()),
+                    domain: s.route.as_ref().map(|_| s.dir.display().to_string()),
                     sender_id: s.route.as_ref().and(s.connected.sender_id),
                     connected_label: s.route.as_ref().and(s.connected.label.clone()),
                     channels: if s.state == State::Unrouted {
@@ -1010,6 +1067,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_silent_input_searches_less_often() {
+        assert_eq!(search_every(Duration::from_secs(1)), SEARCH_EVERY);
+        assert_eq!(search_every(Duration::from_secs(9)), SEARCH_EVERY);
+        assert_eq!(search_every(Duration::from_secs(10)), SEARCH_EVERY_SLOW);
+        assert_eq!(search_every(Duration::from_secs(3600)), SEARCH_EVERY_SLOW);
+    }
+
+    #[test]
     fn lag_quantiles() {
         let mut w = LagWindow::new(4800);
         let t = Instant::now();
@@ -1061,7 +1126,7 @@ mod tests {
 
     #[test]
     fn auto_delay_does_not_flap() {
-        // host-03 fabrics mirrors (D-263): p99.9 8.08 <-> 10.08 ms every 0.5 s.
+        // Fabrics mirrors of another host: p99.9 8.08 <-> 10.08 ms every 0.5 s.
         // v1.3.0 changed the delay 7.083 <-> 9.083 ms at every flip (with a fade).
         let (changes, _) = drive(DelayHold::steady(), 0, &P, 1200, |k| {
             (Some(if (k / 5) % 2 == 0 { 388 } else { 484 }), None)
@@ -1112,7 +1177,7 @@ mod tests {
         assert_eq!(changes, vec![(0, 48), (100, 252)]);
     }
 
-    /// The gateway pattern of test-all (1.4.0): a steady lag (p99.9 3 ms) and
+    /// The gateway pattern of a test platform (1.4.0): a steady lag (p99.9 3 ms) and
     /// once every `period_s` one block `outlier` samples late, until `until_s`.
     fn gateway(
         period_s: u64,
@@ -1355,7 +1420,7 @@ mod tests {
         assert!(serde_json::from_str::<ExtraDelay>("\"x\"").is_err());
     }
 
-    /// A replicated flow (D-347): grains of `grain` samples, each committed
+    /// A replicated flow: grains of `grain` samples, each committed
     /// `base` + a log-normal delay (median `median`, shape `sigma`, samples)
     /// after its last sample, and now and then (`spikes_per_h`) a stall of
     /// `spike` samples (uniform in the range); commits stay in order. Yields
@@ -1491,10 +1556,10 @@ mod tests {
         )
     }
 
-    /// D-347 in numbers: `cargo test --release --lib d347 -- --ignored --nocapture`.
+    /// In numbers: `cargo test --release --lib long_tail -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn d347_replicated_flow() {
+    fn long_tail_replicated_flow() {
         let args = |name: &str, default: f64| {
             std::env::var(name)
                 .ok()

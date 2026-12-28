@@ -228,7 +228,7 @@ rates other than 48 kHz, recording.
     (every block, also those without a commit: a writer that commits in batches is
     furthest behind just before its next commit), as a distribution, with the 99.9th
     percentile over a sliding window. A block is late exactly when its lag exceeds the
-    read offset plus the extra delay. 1.6.0 (D-347, D310): the delay covers the **worst
+    read offset plus the extra delay. 1.6.0 (D310): the delay covers the **worst
     lag of the last minutes** (`MIXER_INPUT_DELAY_WINDOW_S`, 5 min) plus a margin
     (`MIXER_INPUT_DELAY_MARGIN_MS` 1 ms + `MIXER_INPUT_DELAY_MARGIN_PCT` 20 % of that lag
     above the read offset), within a configurable maximum, and changes only with a fade
@@ -243,7 +243,7 @@ rates other than 48 kHz, recording.
     - Local flows arrive within about 1–5 ms.
     - Flows mirrored from another node by the fabrics agent (RDMA, about 210 samples
       per transfer) arrived up to 35 ms late on a test server and needed about 120 ms (6 video
-      grains) on a three-node cluster.
+      grains) on a cluster.
     - ST 2110 gateway audio in MXL arrives in packet batches.
 
     A fixed 2 ms offset only works for local inputs.
@@ -1135,7 +1135,7 @@ Also:
   clock, §4.4);
 - `output_write_delay_ms{output}` (the read offset an output's readers need, §4.4);
 - `virtual_output_routed{slot,output,label}` (1 with a source, 0 silent; §4.3);
-- `timing_trusted` (0/1, §4.4);
+- `timing_trusted` (0/1, §4.4), `nmos_registered` (0/1, G7), `build_info{version,mxl_revision}`;
 - `preview_state{path}` and `preview_readers{path}` (Appendix B.1);
 - `tally_packets_total`.
 
@@ -1220,7 +1220,7 @@ Pod network; MXL root `hostPath`; uid 1000; `/config` volume for show files.
     (not measured), and then the non-DSP threads run on the DSP CPU's sibling.
 - **Compose demo:** registry, mxl-test-player (tones), the mixer, mxl-webrtc-monitor,
   MediaMTX; plus a two-instance demo for master/slave.
-- **Kubernetes Deployment** that `mxl-poc-platform` can vendor (L3 production function).
+- **Kubernetes Deployment** that a platform can vendor (L3 production function).
 
 ---
 
@@ -1361,8 +1361,11 @@ and specifications show working examples.
 
 **G7 Health and metrics**
 - `/livez`: the process is alive. It never depends on the registry.
-- `/readyz`: 200 only when the function serves and, with a registry configured, its
-  node is registered (checked via the Query API or the registration response).
+- `/readyz`: 200 only when the function serves, its output flows existed and, with a
+  registry configured, its node was registered at least once since the start (checked
+  via the Query API or the registration response); 503 with the reason before. A
+  registry lost later does not change the code (`nmos_registered` in the body and the
+  metrics).
 - `/metrics`: Prometheus text on the web port, prefix `mxl_audio_mixer_`.
 
 **G8 Clean shutdown**

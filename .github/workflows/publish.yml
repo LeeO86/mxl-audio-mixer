@@ -1,7 +1,8 @@
 name: publish
 
 # G11: ghcr.io/leeo86/mxl-audio-mixer. On main: git-<sha7> and nightly-dev; on a
-# vX.Y.Z tag: X.Y.Z, X.Y and X. Tags are never moved by hand.
+# vX.Y.Z tag: X.Y.Z, X.Y and X, then the GitHub release with the CHANGELOG section,
+# the image digest and the deploy manifest. A release tag is never pushed twice.
 on:
   push:
     branches: [main]
@@ -14,6 +15,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -38,13 +41,20 @@ jobs:
               echo "::error::tag v${ver}, but Cargo.toml is ${crate} and web/package.json is ${web}"
               exit 1
             fi
+            grep -qE "^## \[?${ver//./\\.}\]?( |$)" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## ${ver}'"; exit 1; }
+            grep -qF "image: ${image}:${ver}" deploy/k8s/deployment.yaml || { echo "::error file=deploy/k8s/deployment.yaml::does not name ${image}:${ver}"; exit 1; }
+            if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
+              echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
+              exit 1
+            fi
             echo "list=${image}:${ver},${image}:${ver%.*},${image}:${ver%%.*}" >> "$GITHUB_OUTPUT"
             echo "version=${ver}" >> "$GITHUB_OUTPUT"
           else
             echo "list=${image}:git-${sha7},${image}:nightly-dev" >> "$GITHUB_OUTPUT"
             echo "version=git-${sha7}" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      - id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
@@ -59,3 +69,42 @@ jobs:
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
             org.opencontainers.image.licenses=MIT
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release notes from CHANGELOG.md
+        env:
+          IMAGE: ghcr.io/leeo86/mxl-audio-mixer
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            on && /^## / { exit }
+            /^## / { h = $2; gsub(/[\[\]]/, "", h); if (h == v) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error file=CHANGELOG.md::no text in the section '## ${version}'"
+            exit 1
+          fi
+          {
+            echo
+            echo "## Image"
+            echo
+            echo '```'
+            echo "${IMAGE}:${version}"
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+          } >> notes.md
+          echo "${IMAGE}@${DIGEST}" > image-digest.txt
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md image-digest.txt deploy/k8s/deployment.yaml
