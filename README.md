@@ -489,7 +489,7 @@ token.
 | `MXL_OUTPUT_DOMAIN_DIR` | <scan path>/mixer-<first 8 hex of the domain id> | The mixer's own output domain, a directory directly below the scan path (else exit 78). Created if missing; the only directory MXL_CLEANUP_ON_EXIT removes. |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of NMOS_SEED | Id of the own output domain. An existing domain_def.json with another id is kept (an error in the log), never overwritten. |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | history_duration written into a new output domain. |
-| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not one that has another domain id or a domain inside). |
+| `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not one that has another domain id, a domain inside or a flow that another process writes). |
 | `SHUTDOWN_TIMEOUT_S` | 10 | Time for the SIGTERM sequence (1–120). |
 | `MIXER_CONFIG_FILE` | unset | JSON file with any of these settings (environment wins). |
 | `MIXER_STATE_DIR` | /config | Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. |

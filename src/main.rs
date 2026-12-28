@@ -96,21 +96,6 @@ fn check_ports(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-/// A failed start after the output domain was created: remove it again when this
-/// start created it (never a domain that was there before).
-fn abort(created: bool, config: &Config, code: u8, message: impl std::fmt::Display) -> ExitCode {
-    if created {
-        if let Err(e) = domain::remove_output_domain(
-            &config.output_domain_dir,
-            &config.scan_path,
-            config.output_domain_id,
-        ) {
-            tracing::error!("output domain cleanup failed: {e}");
-        }
-    }
-    fail(code, message)
-}
-
 fn main() -> ExitCode {
     // Before any thread starts (threads inherit both): the permitted SYS_NICE of
     // the image's file capability into the effective set, and the open-files limit.
@@ -190,10 +175,9 @@ async fn run(mut config: Config) -> ExitCode {
     if let Err(e) = check_ports(&config) {
         return fail(EX_UNAVAILABLE, e);
     }
-    // A failed ensure may leave a directory or a domain_def.json it made;
-    // remove the domain only then.
-    let existed = config.output_domain_dir.exists();
-    let (created, foreign) = match domain::ensure_output_domain(
+    // A start that fails from here on leaves the domain: another instance with the
+    // same settings may use it already.
+    let foreign = match domain::ensure_output_domain(
         &config.output_domain_dir,
         config.output_domain_id,
         &config.nmos_label,
@@ -207,16 +191,9 @@ async fn run(mut config: Config) -> ExitCode {
                 d.id
             );
             config.set_output_domain_id(d.id);
-            (d.created, d.foreign)
+            d.foreign
         }
-        Err(e) => {
-            return abort(
-                !existed || e.created,
-                &config,
-                EX_CONFIG,
-                format!("MXL output domain: {e}"),
-            )
-        }
+        Err(e) => return fail(EX_CONFIG, format!("MXL output domain: {e}")),
     };
     // G2: a domain with another id was there before; it is not ours to remove.
     let cleanup_on_exit = config.cleanup_on_exit && !foreign;
@@ -236,7 +213,7 @@ async fn run(mut config: Config) -> ExitCode {
         cpu: timing::dsp_cpu(),
     }) {
         Ok(e) => e,
-        Err(e) => return abort(created, &config, EX_UNAVAILABLE, format!("DSP thread: {e}")),
+        Err(e) => return fail(EX_UNAVAILABLE, format!("DSP thread: {e}")),
     };
     let inputs_path = config.state_dir.join("inputs.json");
     let connections_path = config.state_dir.join("connections.json");
@@ -259,23 +236,18 @@ async fn run(mut config: Config) -> ExitCode {
         loop_check.clone(),
     ) {
         Ok(node) => node,
-        Err(e) => return abort(created, &config, EX_CONFIG, format!("NMOS: {e}")),
+        Err(e) => return fail(EX_CONFIG, format!("NMOS: {e}")),
     };
     let outputs = match Outputs::new(
         api,
         &config.output_domain_dir,
         config.output_domain_id,
         &config.nmos_seed,
+        &config.nmos_label,
+        config.history_duration_ns,
     ) {
         Ok(o) => o,
-        Err(e) => {
-            return abort(
-                created,
-                &config,
-                EX_CONFIG,
-                format!("MXL output domain: {e}"),
-            )
-        }
+        Err(e) => return fail(EX_CONFIG, format!("MXL output domain: {e}")),
     };
     let mut control = Control::new(engine, inputs, outputs, node.clone(), &config);
     // The mix of the last run, with its published outputs, before the IS-05
@@ -397,9 +369,7 @@ async fn run(mut config: Config) -> ExitCode {
     let nmos_listener = match tokio::net::TcpListener::bind(nmos_addr).await {
         Ok(l) => l,
         Err(e) => {
-            return abort(
-                created,
-                &config,
+            return fail(
                 EX_UNAVAILABLE,
                 format!("cannot bind NMOS_PORT {nmos_addr}: {e}"),
             )
@@ -409,9 +379,7 @@ async fn run(mut config: Config) -> ExitCode {
     let web_listener = match tokio::net::TcpListener::bind(web_addr).await {
         Ok(l) => l,
         Err(e) => {
-            return abort(
-                created,
-                &config,
+            return fail(
                 EX_UNAVAILABLE,
                 format!("cannot bind WEB_PORT {web_addr}: {e}"),
             )
@@ -421,9 +389,7 @@ async fn run(mut config: Config) -> ExitCode {
         let sockets = match mxl_audio_mixer::tally::bind(&config).await {
             Ok(s) => s,
             Err(e) => {
-                return abort(
-                    created,
-                    &config,
+                return fail(
                     EX_UNAVAILABLE,
                     format!(
                         "cannot bind TSL_UDP_PORT {} / TSL_TCP_PORT {}: {e}",
@@ -527,7 +493,13 @@ async fn run(mut config: Config) -> ExitCode {
         )
         .await;
         // G8 3: remove the own output domain.
-        if cleanup_on_exit {
+        if cleanup_on_exit && domain::has_active_writer(&config.output_domain_dir) {
+            // The own writers are closed: an instance with the same settings runs.
+            tracing::warn!(
+                "domain_cleanup_skipped: another process writes in {}",
+                config.output_domain_dir.display()
+            );
+        } else if cleanup_on_exit {
             match domain::remove_output_domain(
                 &config.output_domain_dir,
                 &config.scan_path,

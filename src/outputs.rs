@@ -5,7 +5,7 @@
 //! which deletes the flow.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -96,17 +96,31 @@ fn describe(spec: &OutputSpec, mxl: bool) -> String {
 
 pub struct Outputs {
     instance: Arc<WriterInstance>,
+    domain_dir: PathBuf,
     domain_id: Uuid,
     seed: String,
+    /// Label and history of the domain, to make it again.
+    label: String,
+    history_ns: u64,
     published: HashMap<String, Published>,
 }
 
 impl Outputs {
-    pub fn new(api: Api, domain_dir: &Path, domain_id: Uuid, seed: &str) -> Result<Self, String> {
+    pub fn new(
+        api: Api,
+        domain_dir: &Path,
+        domain_id: Uuid,
+        seed: &str,
+        label: &str,
+        history_ns: u64,
+    ) -> Result<Self, String> {
         Ok(Self {
             instance: Arc::new(WriterInstance::new(api, domain_dir)?),
+            domain_dir: domain_dir.to_path_buf(),
             domain_id,
             seed: seed.to_string(),
+            label: label.to_string(),
+            history_ns,
             published: HashMap::new(),
         })
     }
@@ -197,6 +211,13 @@ impl Outputs {
             "channel_count": spec.format.channels(),
             "bit_depth": 32
         });
+        // The domain can be gone (removed by another instance that stopped).
+        crate::mxlio::domain::ensure_output_domain(
+            &self.domain_dir,
+            self.domain_id,
+            &self.label,
+            self.history_ns,
+        )?;
         let writer = self
             .instance
             .create_samples_writer(&def.to_string(), spec.commit)?;
