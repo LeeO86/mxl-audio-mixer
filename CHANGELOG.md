@@ -1,5 +1,28 @@
 # Changelog
 
+## [Unreleased]
+
+Changes to know before the update:
+
+- **NMOS can switch an output off.** `master_enable: false` on a sender (IS-05) now stops the writing and removes that output's flow; `true` writes the same flow id again. Before, the mixer accepted it and wrote on. A controller that sends `false` on disconnect now silences the output for every reader. The state is kept over a restart. An output that is "off" in the state of 1.8.0 or older stays on after the update.
+- **A format with another channel count has another MXL flow id.** The receivers of that output must be connected again after such a change. With the first channel count the id is the one of before, so no id changes with the update.
+- **Exit code 78** when `MXL_OUTPUT_DOMAIN_ID` is set and the output directory already has another domain id. Nothing is written. Before, the mixer logged an error and used the other id.
+- **`STATE_DIR` works now** as a second name of `MIXER_STATE_DIR` (it was ignored). If both are set and differ, the start ends with 78.
+- **`/livez` is 503 when the DSP thread has not moved for 10 s**, with the thread's name in the body and the log. Inputs, peers and the registry never change it.
+- The image has no moving tags `X.Y` and `X` any more; use the full version.
+
+Added:
+
+- State file `outputs.json` (operator state: save it with the others). An older version ignores it.
+- UI: "off by NMOS" in the header and the Routing and NMOS tabs, and a notice when two inputs, or two outputs, have the same label. Equal input labels are also logged and in `label_clashes`; they are not refused.
+- Metric `mxl_audio_mixer_sender_enabled{sender}`, `nmos_enabled` per output in the status, log `sender_enabled` / `sender_disabled` with the client's address.
+- `THIRD_PARTY_LICENSES.md`: name, version, licence and source of everything the image ships, written at the image build; the texts are in the image under `/usr/share/doc/mxl-audio-mixer`.
+
+Changed:
+
+- mxl-nmos 0.1.2.
+- A version tag builds the image only after all tests of that commit passed.
+
 ## 1.8.0 (2026-12-28)
 
 Short stalls of the DSP thread are no longer heard, readiness no longer depends on the registry, and two instances may overlap for a moment. The show, the settings and the published outputs stay as they are.
