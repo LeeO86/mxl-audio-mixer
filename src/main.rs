@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mxl_audio_mixer::config::{self, Config};
+use mxl_audio_mixer::conns;
 use mxl_audio_mixer::control::{self, Control, Staged};
 use mxl_audio_mixer::engine::{Engine, EngineConfig};
 use mxl_audio_mixer::inputs::{self, Inputs};
@@ -393,9 +394,16 @@ async fn run(mut config: Config) -> ExitCode {
     }
 
     let nmos_addr: SocketAddr = ([0, 0, 0, 0], config.nmos_port).into();
-    let nmos_server = match node.bind(nmos_addr).await {
-        Ok(s) => s,
-        Err(e) => return abort(created, &config, EX_UNAVAILABLE, e),
+    let nmos_listener = match tokio::net::TcpListener::bind(nmos_addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            return abort(
+                created,
+                &config,
+                EX_UNAVAILABLE,
+                format!("cannot bind NMOS_PORT {nmos_addr}: {e}"),
+            )
+        }
     };
     let web_addr: SocketAddr = ([0, 0, 0, 0], config.web_port).into();
     let web_listener = match tokio::net::TcpListener::bind(web_addr).await {
@@ -465,13 +473,21 @@ async fn run(mut config: Config) -> ExitCode {
     let app_for_preview = app.clone();
     let mut web_stop = stop_rx.clone();
     let web = tokio::spawn(async move {
-        axum::serve(web_listener, ops::router(app))
+        axum::serve(conns::Listener::new(web_listener), ops::router(app))
             .with_graceful_shutdown(async move {
                 let _ = web_stop.wait_for(|s| *s).await;
             })
             .await
     });
-    let nmos_task = tokio::spawn(nmos_server.run());
+    let mut nmos_stop = stop_rx.clone();
+    let nmos_router = node.router();
+    let nmos_task = tokio::spawn(async move {
+        axum::serve(conns::Listener::new(nmos_listener), nmos_router)
+            .with_graceful_shutdown(async move {
+                let _ = nmos_stop.wait_for(|s| *s).await;
+            })
+            .await
+    });
     let mediamtx_task = own_mediamtx.then(|| {
         tokio::spawn(mxl_audio_mixer::preview::mediamtx::supervise(
             config.clone(),
@@ -530,7 +546,8 @@ async fn run(mut config: Config) -> ExitCode {
             let _ = t.await;
         }
         let _ = web.await;
-        let _ = nmos_task.await;
+        // Open requests get a second to finish.
+        let _ = tokio::time::timeout(Duration::from_secs(1), nmos_task).await;
     };
     if tokio::time::timeout(deadline, sequence).await.is_err() {
         tracing::error!(

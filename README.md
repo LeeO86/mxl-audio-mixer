@@ -453,7 +453,10 @@ the log (without the URL's credentials, query and fragment). Its HTTP trigger
 (`POST /api/v1/logic/<graph>/trigger/<block>`) is part of the same API, so it has
 no authentication either: anyone who reaches the web port can fire it. Give an
 outside system that should fire one a path through the platform's ingress with
-its own authentication, not the web port itself.
+its own authentication, not the web port itself. Each of the two ports holds at most
+256 connections: then the one that waits longest for a request is closed for a new one
+(a WebSocket or a request in work never). A new connection has 10 s for its first
+request.
 
 ## Settings
 

@@ -83,7 +83,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | HLT-1 | gap | Always 200 while the web server answers; it does not check the DSP thread |
 | HLT-2 | met | `lifecycle.sh`; unit test in `src/ops.rs` |
 | HLT-3 | met | No input or peer is part of it (`src/ops.rs`) |
-| HLT-4 | met | Measured on the image with 16 inputs, 28 strips and two browsers: at most 3 ms |
+| HLT-4 | met | Measured on the image with 16 inputs, 28 strips and two browsers: at most 3 ms. With 1200 idle connections on each HTTP port and 1024 file descriptors it answers too (`src/conns.rs`, unit tests) |
 | HLT-5 | met | The web server starts after everything else is loaded; no long jobs at the start |
 | HLT-6 | met | `lifecycle.sh`, `replaced.sh`; README "Ports and exit codes" |
 | SHD-1 | met | `lifecycle.sh` |
