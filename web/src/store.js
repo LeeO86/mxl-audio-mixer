@@ -63,7 +63,8 @@ export function select(id) {
   // Following the hardware (D4): this browser's pick is the shared selection too.
   if (follow.on && (id || null) !== follow.shared) {
     follow.shared = id || null;
-    act(() => api.put("/api/v1/selection", { signal: id || null }));
+    pick.next = pick.expect = id || null;
+    sendPick();
   }
 }
 
@@ -72,7 +73,33 @@ export function select(id) {
 // "selection" event). With "Web UI follows hardware" (default on) this browser shows it and sends its own
 // picks; off, it keeps its own selection.
 export const follow = reactive({ on: stored("followHardware", "1") === "1", shared: null });
+// This browser's own picks: sent one at a time, in order. Until the event of the newest one (`expect`)
+// is back, the events of the picks before it are not shown: they would bring an older pick back for a
+// moment, and a click just then would act on the wrong strip. `heard` is the server's newest selection.
+const pick = { next: undefined, expect: undefined, heard: null, busy: false, timer: 0 };
+async function sendPick() {
+  if (pick.busy) return;
+  pick.busy = true;
+  clearTimeout(pick.timer);
+  while (pick.next !== undefined) {
+    const signal = pick.next;
+    pick.next = undefined;
+    await act(() => api.put("/api/v1/selection", { signal }));
+  }
+  pick.busy = false;
+  // No event comes when the pick was refused or changed nothing: then what the server has.
+  pick.timer = setTimeout(() => {
+    if (pick.expect === undefined) return;
+    pick.expect = undefined;
+    showShared(pick.heard);
+  }, 1000);
+}
 function showShared(id) {
+  pick.heard = id ?? null;
+  if (pick.expect !== undefined) {
+    if (pick.heard !== pick.expect) return;
+    pick.expect = undefined;
+  }
   follow.shared = id ?? null;
   if (!follow.on || (id || "") === live.selected) return;
   live.selected = id || "";
@@ -225,6 +252,9 @@ function reassign(u) {
   if (u.parts) for (const p of u.parts.values()) assign(p.target(), p.body);
   else assign(u.target(), u.body);
 }
+function showSolo(solo) {
+  if (live.status) live.status.solo = Object.fromEntries(Object.entries({ ...live.status.solo, ...solo }).filter(([, k]) => k));
+}
 /** Changes of several signals and nodes (and solos) as one request: `signals` {id: body}, `nodes`
  * {id: {node: body}}, `solo` {id: kind or null}. Shown at once here; one mix revision on the server. */
 export function patchBatch({ signals = {}, nodes = {}, solo = null }) {
@@ -236,7 +266,9 @@ export function patchBatch({ signals = {}, nodes = {}, solo = null }) {
   const body = { signals, nodes };
   if (solo) {
     body.solo = solo;
-    if (live.status) live.status.solo = Object.fromEntries(Object.entries({ ...soloed.value, ...solo }).filter(([, k]) => k));
+    const u = unacked.get(BATCH);
+    u.solo = { ...u.solo, ...solo };
+    showSolo(u.solo);
   }
   patch("/api/v1/signals", body);
 }
@@ -367,11 +399,8 @@ export const soloed = computed(() => live.status?.solo || {});
 /** Solo `id` (kind "pfl" or "afl"), or end its solo when it already is soloed so. */
 export function toggleSolo(id, kind) {
   const on = soloed.value[id] === kind;
-  const group = linkedWith(id);
   // Several selected: the same solo on all of them, in one request (B1).
-  if (group.length > 1) return patchBatch({ solo: Object.fromEntries(group.map((x) => [x, on ? null : kind])) });
-  if (live.status) live.status.solo = { ...soloed.value, [id]: on ? undefined : kind };
-  return act(() => (on ? api.del(`/api/v1/solo/${encodeURIComponent(id)}`) : api.put(`/api/v1/solo/${encodeURIComponent(id)}`, { kind })));
+  patchBatch({ solo: Object.fromEntries(linkedWith(id).map((x) => [x, on ? null : kind])) });
 }
 export const clearSolo = () => act(() => api.del("/api/v1/solo"));
 export const room = computed(() => live.mix?.control_room || { monitors: [], sources: [], solo: {}, reference_spl: [] });
@@ -505,8 +534,13 @@ function merge(old, next) {
 
 function onMessage(m) {
   // A new top object each time (watchers of the whole mix or status see the push), its parts patched.
-  if (m.type === "status") live.status = live.status ? { ...merge(toRaw(live.status), m.status) } : m.status;
-  else if (m.type === "mix") {
+  if (m.type === "status") {
+    live.status = live.status ? { ...merge(toRaw(live.status), m.status) } : m.status;
+    // A status from before this client's own solo keeps it (like the mix below): PFL pressed again
+    // right then would otherwise switch on once more instead of off.
+    const solo = unacked.get(BATCH)?.solo;
+    if (solo) showSolo(solo);
+  } else if (m.type === "mix") {
     // A mix older than the one shown (a push that was overtaken, or this client's own change already
     // taken from its answer) is dropped.
     if (m.revision < live.revision) return;
@@ -557,6 +591,7 @@ function connect() {
   socket.onopen = () => {
     // A restarted mixer counts revisions from the start again: take the first push as it comes.
     live.revision = -1;
+    pick.expect = undefined;
     live.connected = true;
     live.everConnected = true;
     live.error = "";
