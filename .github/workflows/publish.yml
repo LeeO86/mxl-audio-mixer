@@ -53,8 +53,13 @@ jobs:
             fi
             grep -qE "^## \[?${ver//./\\.}\]?( |$)" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## ${ver}'"; exit 1; }
             grep -qF "image: ${image}:${ver}" deploy/k8s/deployment.yaml || { echo "::error file=deploy/k8s/deployment.yaml::does not name ${image}:${ver}"; exit 1; }
-            if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
+            if answer="$(docker buildx imagetools inspect "${image}:${ver}" 2>&1)"; then
               echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
+              exit 1
+            fi
+            # Only the registry's "not found" says that it does not exist, not a timeout or a refusal.
+            if ! grep -qE "${image}:${ver}: not found|manifest unknown" <<< "$answer"; then
+              echo "::error::cannot tell whether ${image}:${ver} exists: $answer"
               exit 1
             fi
             echo "list=${image}:${ver}" >> "$GITHUB_OUTPUT"
@@ -77,7 +82,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/LeeO86/mxl-audio-mixer
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 
   release:

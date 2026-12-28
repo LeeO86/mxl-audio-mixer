@@ -86,7 +86,10 @@ all)
     cat >"$list" <<'TEXT'
 # Third-party software in the image
 
-Written by `docker/licenses.sh` during the image build. The mixer itself is MIT (`LICENSE`). In the image
+Written by `docker/licenses.sh` during the image build. The source code of the mixer is MIT (`LICENSE`).
+The image label also names the licences of what is linked into the mixer (MPL-2.0 is Eigen in ONNX Runtime)
+or added beside it. The Ubuntu base image has its own licences, among them the GPL for separate programs such
+as bash; the last table lists them. The mixer is not linked with a GPL library. In the image
 this file is `/usr/share/doc/mxl-audio-mixer/THIRD_PARTY_LICENSES.md`; the texts are in `licenses/` beside it.
 TEXT
     cat "$out/mxl.md" "$out/rust.md" "$out/web.md" >>"$list"

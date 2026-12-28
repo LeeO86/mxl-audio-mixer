@@ -92,7 +92,7 @@ USER 1000
 # Web/API, NMOS, the built-in MediaMTX's WHEP (TCP) and ICE (UDP).
 EXPOSE 8190 3342 8599 8199/udp
 LABEL org.opencontainers.image.source="https://github.com/LeeO86/mxl-audio-mixer" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0" \
       org.opencontainers.image.version="${VERSION}" \
       io.dmf.mxl.revision="${MXL_REF}"
 ENTRYPOINT ["/usr/local/bin/mxl-audio-mixer"]
