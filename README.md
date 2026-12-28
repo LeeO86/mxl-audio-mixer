@@ -1400,7 +1400,7 @@ gain reduction, limiter ceiling and latency, loudness and its controls),
 layouts, show history, PPM, correlation, the analyser, the events WebSocket),
 `tests/integration/ui.sh` (the UI in headless Chrome with two clients: every action
 checked on the API and on the other client; tally and AFV; a toggle pressed twice
-around a late mix, status or selection event; the processing tiles (a band reset by a double-click, a tile
+around a late mix, status or selection event; solos on a slow link; the processing tiles (a band reset by a double-click, a tile
 opened and closed by its header and dragged while the wheel scrolls, the next and
 previous strip); a monitor's Mute, channel mute and solo, Remove; a send by two
 clicks in the matrix, a bus's taps, a strip's direct out and its copied flow id;

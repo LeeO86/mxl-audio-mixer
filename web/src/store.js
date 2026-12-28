@@ -185,8 +185,9 @@ function flushKey(key) {
   lastSend.set(key, performance.now());
   inFlight.add(key);
   const [method, path] = key.split(" ");
-  act(() => exchange(path, { method, body })).then((ok) => {
+  act(() => (key === BATCH ? sendBatch(body) : exchange(path, { method, body }))).then((ok) => {
     inFlight.delete(key);
+    if (body.solo || body.clearSolo) soloAnswered(ok);
     if (ok === undefined) {
       // Refused: the server's mix did not change, so take it back over the local change.
       unacked.delete(key);
@@ -252,8 +253,36 @@ function reassign(u) {
   if (u.parts) for (const p of u.parts.values()) assign(p.target(), p.body);
   else assign(u.target(), u.body);
 }
-function showSolo(solo) {
-  if (live.status) live.status.solo = Object.fromEntries(Object.entries({ ...live.status.solo, ...solo }).filter(([, k]) => k));
+// This browser's own solos not yet in a pushed mix, shown over the statuses until then: { clear, solo, until }.
+// `clear`: "Clear solos", or a new solo in interlock mode, ended all the others first.
+let ownSolo = null;
+function showOwnSolo() {
+  if (!live.status) return;
+  const all = { ...(ownSolo.clear ? {} : live.status.solo), ...ownSolo.solo };
+  live.status.solo = Object.fromEntries(Object.entries(all).filter(([, k]) => k));
+}
+function changeSolo(clear, solo = {}) {
+  ownSolo = { clear: clear || !!ownSolo?.clear, solo: { ...(clear ? {} : ownSolo?.solo), ...solo }, until: Infinity };
+  // Solos that still wait for their request are not sent any more.
+  const waiting = clear && pending.get(BATCH);
+  if (waiting) delete waiting.solo;
+  showOwnSolo();
+}
+function soloAnswered(ok) {
+  const waiting = pending.get(BATCH);
+  if (ok === undefined) ownSolo = null;
+  else if (ownSolo && !waiting?.solo && !waiting?.clearSolo) {
+    if (ok.revision === null || ok.revision <= live.revision) ownSolo = null;
+    else ownSolo.until = ok.revision;
+  }
+}
+// "Clear solos" goes through the batch too: on its own it could overtake a PATCH with solos, or be overtaken.
+async function sendBatch({ clearSolo, ...body }) {
+  if (clearSolo) {
+    const ok = await exchange("/api/v1/solo", { method: "DELETE" });
+    if (!Object.keys(body).length) return ok;
+  }
+  return exchange("/api/v1/signals", { method: "PATCH", body });
 }
 /** Changes of several signals and nodes (and solos) as one request: `signals` {id: body}, `nodes`
  * {id: {node: body}}, `solo` {id: kind or null}. Shown at once here; one mix revision on the server. */
@@ -265,10 +294,9 @@ export function patchBatch({ signals = {}, nodes = {}, solo = null }) {
   localBatch(parts);
   const body = { signals, nodes };
   if (solo) {
+    // Interlock: a new solo replaces the others, also those that wait.
+    changeSolo(room.value.solo.mode === "interlock" && Object.values(solo).some(Boolean), solo);
     body.solo = solo;
-    const u = unacked.get(BATCH);
-    u.solo = { ...u.solo, ...solo };
-    showSolo(u.solo);
   }
   patch("/api/v1/signals", body);
 }
@@ -402,7 +430,10 @@ export function toggleSolo(id, kind) {
   // Several selected: the same solo on all of them, in one request (B1).
   patchBatch({ solo: Object.fromEntries(linkedWith(id).map((x) => [x, on ? null : kind])) });
 }
-export const clearSolo = () => act(() => api.del("/api/v1/solo"));
+export function clearSolo() {
+  changeSolo(true);
+  patch("/api/v1/signals", { clearSolo: true });
+}
 export const room = computed(() => live.mix?.control_room || { monitors: [], sources: [], solo: {}, reference_spl: [] });
 export const patchMonitor = (id, body) => {
   changeLocally(() => room.value.monitors.find((m) => m.id === id), `/api/v1/monitors/${encodeURIComponent(id)}`, body);
@@ -538,8 +569,7 @@ function onMessage(m) {
     live.status = live.status ? { ...merge(toRaw(live.status), m.status) } : m.status;
     // A status from before this client's own solo keeps it (like the mix below): PFL pressed again
     // right then would otherwise switch on once more instead of off.
-    const solo = unacked.get(BATCH)?.solo;
-    if (solo) showSolo(solo);
+    if (ownSolo) showOwnSolo();
   } else if (m.type === "mix") {
     // A mix older than the one shown (a push that was overtaken, or this client's own change already
     // taken from its answer) is dropped.
@@ -553,6 +583,7 @@ function onMessage(m) {
       if (m.revision >= u.until) unacked.delete(key);
       else reassign(u);
     }
+    if (ownSolo && m.revision >= ownSolo.until) ownSolo = null;
     live.latency = m.latency_ms || {};
   } else if (m.type === "meters") {
     live.meters = m.meters;
@@ -592,6 +623,7 @@ function connect() {
     // A restarted mixer counts revisions from the start again: take the first push as it comes.
     live.revision = -1;
     pick.expect = undefined;
+    ownSolo = null;
     live.connected = true;
     live.everConnected = true;
     live.error = "";

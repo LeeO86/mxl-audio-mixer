@@ -1,6 +1,7 @@
 // Pushes that were overtaken by this browser's own clicks (tests/integration/ui.sh, strips vox and gtr).
 // The test holds the events WebSocket back, so that pushes from before a click arrive after it, as on a
 // busy machine: PFL pressed twice is on and off, and a pick is not undone by the event of the one before.
+// It also delays every request, as on a slow link: interlock leaves the last solo, "Clear solos" wins.
 //
 // node web/tests/races.mjs <http base>
 import { chromium } from "playwright-core";
@@ -88,6 +89,86 @@ try {
   await api("/api/v1/selection", { method: "PUT", headers: { "content-type": "application/json" }, body: '{"signal": "gtr"}' });
   await page.locator('[data-signal="gtr"].selected').waitFor({ timeout: 3000 });
   pass("a pick stays when the event of the one before arrives late; a desk's pick is followed");
+
+  // A slow link: every change is late by the same time.
+  let delay = 0;
+  await page.route("**/api/v1/**", async (r) => {
+    if (r.request().method() !== "GET") await page.waitForTimeout(delay);
+    await r.continue();
+  });
+  const send = (path, method, body) => api(path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
+  const mode = (m) => send("/api/v1/control-room", "PATCH", { solo: { mode: m } });
+  await page.goto(`${base}/#console`);
+  await page.locator("header .pill", { hasText: /^live$/ }).waitFor();
+  const press = (id) => strip(id).getByRole("button", { name: /^PFL / }).evaluate((e) => e.click());
+  const shown = () => page.locator('[data-signal] button[aria-label^="PFL "][aria-pressed="true"]').evaluateAll((e) => e.map((x) => x.closest("[data-signal]").dataset.signal).sort().join());
+  const settled = async (what, want) => {
+    await page.waitForTimeout(6 * delay + 700);
+    const has = Object.keys(await api("/api/v1/solo")).sort().join();
+    if (has !== want || (await shown()) !== want) throw new Error(`${what}, link ${delay} ms: the mixer has "${has}", shown is "${await shown()}", not "${want}"`);
+  };
+  const clearAtOnce = async () => {
+    await page.evaluate(() => (location.hash = "control-room"));
+    await page.getByRole("button", { name: "Clear solos" }).evaluate((e) => e.click());
+    await page.evaluate(() => (location.hash = "console"));
+    await strip("vox").waitFor();
+  };
+  // Only one strip selected: the solos are not linked.
+  await strip("vox").locator(".sfoot").click();
+
+  await mode("interlock");
+  await until("interlock shown", async () => (await api("/api/v1/mix")).control_room.solo.mode === "interlock");
+  await page.waitForTimeout(300);
+  for (delay of [20, 60, 150]) {
+    for (const id of ["vox", "gtr", "main"]) await press(id);
+    await settled("interlock, three PFL at once", "main");
+    await press("main");
+    await settled("interlock, the last one off", "");
+  }
+  pass("interlock: of three PFL pressed at once only the last one stays");
+
+  delay = 0;
+  await mode("additive");
+  await page.waitForTimeout(300);
+  for (delay of [20, 60, 150]) {
+    await press("vox");
+    await press("gtr");
+    await clearAtOnce();
+    await settled("PFL twice, then Clear solos", "");
+    await press("vox");
+    await clearAtOnce();
+    await press("gtr");
+    await settled("Clear solos, then a PFL", "gtr");
+    await press("gtr");
+    await settled("off", "");
+  }
+  pass("Clear solos ends the PFLs pressed just before it, not the one after it");
+
+  // Two linked faders in motion keep a request on its way all the time.
+  delay = 60;
+  await strip("vox").locator(".sfoot").click();
+  await strip("gtr").locator(".sfoot").click({ modifiers: ["Control"] });
+  let moves = 0;
+  page.on("request", (r) => r.url().endsWith("/api/v1/signals") && r.postData()?.includes("fader_db") && moves++);
+  await page.evaluate(() => {
+    let n = 0;
+    window.motion = setInterval(() => document.querySelector('[data-signal="vox"] .vtrack')?.dispatchEvent(new KeyboardEvent("keydown", { key: n++ % 20 < 10 ? "ArrowUp" : "ArrowDown", bubbles: true })), 15);
+  });
+  await until("the faders move", async () => moves > 5);
+  await press("main");
+  await settled("linked faders in motion, PFL", "main");
+  await send("/api/v1/solo", "DELETE");
+  await settled("linked faders in motion, another client ends the PFL", "");
+  for (let i = 0; i < 3; i++) await press("main");
+  await settled("linked faders in motion, PFL three times", "main");
+  await press("aux");
+  await clearAtOnce();
+  await settled("linked faders in motion, Clear solos", "");
+  const before = moves;
+  await until("the faders still move", async () => moves > before + 3);
+  await page.evaluate(() => clearInterval(window.motion));
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  pass("linked faders in motion: PFL, another client's change and Clear solos are right");
 } finally {
   await browser.close();
 }
