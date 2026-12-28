@@ -70,6 +70,10 @@ const registration = computed(() => {
 const load = computed(() => live.status?.dsp?.load_ratio ?? null);
 const missingInputs = computed(() => (live.status?.inputs || []).filter((i) => i.state !== "running" && i.state !== "unrouted").length);
 const outputErrors = computed(() => (live.status?.outputs || []).reduce((n, o) => n + (o.errors || 0), 0));
+const outputsOff = computed(() => (live.status?.outputs || []).filter((o) => o.nmos_enabled === false).length);
+// Outputs or inputs with one name: an NMOS controller cannot tell them apart.
+const labelClashes = computed(() => live.status?.label_clashes || []);
+const clashesDismissed = ref("");
 const masterLost = computed(() => live.status?.link?.role === "slave" && live.status?.link?.seen && !live.status?.link?.up);
 // What loading the saved show dropped because a newer version wrote it (D279); dismissed per page load.
 const loadWarnings = computed(() => live.status?.load_warnings || []);
@@ -103,6 +107,7 @@ onUnmounted(() => {
     <Pill v-if="load !== null" :text="`DSP ${(load * 100).toFixed(0)} %`" :kind="load > 0.7 ? 'bad' : load > 0.5 ? 'warn' : 'ok'" title="processing time of the last block / block duration" />
     <Pill v-if="missingInputs" :text="`${missingInputs} input${missingInputs === 1 ? '' : 's'} waiting`" kind="warn" title="routed inputs that are not running" />
     <Pill v-if="outputErrors" :text="`${outputErrors} output errors`" kind="bad" title="MXL commit errors since start" />
+    <Pill v-if="outputsOff" :text="`${outputsOff} output${outputsOff === 1 ? '' : 's'} off by NMOS`" kind="warn" title="switched off by a controller (IS-05 master_enable false): no flow is written" />
     <Pill v-if="registration" :text="registration.text" :kind="registration.kind" title="NMOS registration" />
     <Pill :text="live.connected ? 'live' : 'offline'" :kind="live.connected ? 'ok' : 'bad'" title="/api/v1/events" />
     <button class="btn small secondary" :title="THEMES[theme]" :aria-label="THEMES[theme]" @click="cycleTheme">{{ { system: "◐", light: "☀", dark: "☾" }[theme] }}</button>
@@ -119,6 +124,11 @@ onUnmounted(() => {
     </span>
     <span class="spacer"></span>
     <button class="btn small secondary" @click="loadDismissed = true">Dismiss</button>
+  </div>
+  <div v-if="labelClashes.length && clashesDismissed !== labelClashes.join()" class="banner warn">
+    {{ labelClashes.join(". ") }}. Rename one: a controller cannot tell them apart.
+    <span class="spacer"></span>
+    <button class="btn small secondary" @click="clashesDismissed = labelClashes.join()">Dismiss</button>
   </div>
   <div v-if="live.actionError" class="banner bad">
     {{ live.actionError }}
