@@ -2311,7 +2311,7 @@ Released in 1.4.2 (2026-10-23; PR 47).
 
 1.4.1 on a test platform at `MIXER_READ_OFFSET=2` lost samples only in the first 5 min after a
 start, while the delays settled: 236 on each local gateway input, 5793 on the mirrored
-one (gateway-02 over RDMA), whose delay peaked at 74.9 ms and then fell to about 16 ms.
+one (another host over RDMA), whose delay peaked at 74.9 ms and then fell to about 16 ms.
 
 **What happened at a start (lab).** A new reader's lags counted only after 0.5 s of a
 head keeping real time (D239), so a batched writer read at delay 0 for half a second:

@@ -31,6 +31,10 @@ const MIN_LAG_SECONDS: u64 = 1;
 /// An input without new samples for this long looks this often for its flow in
 /// another directory with the same domain id.
 const SEARCH_EVERY: Duration = Duration::from_secs(1);
+/// After [`SEARCH_FAST`] without new samples it looks less often: each look at a
+/// dead copy makes an MXL instance (an inotify instance and a thread).
+const SEARCH_EVERY_SLOW: Duration = Duration::from_secs(2);
+const SEARCH_FAST: Duration = Duration::from_secs(10);
 const LAG_BUCKET_SAMPLES: u32 = 4; // 83 µs resolution
 
 /// §15 `input_state`: 0 unrouted, 1 waiting, 2 running, 3 stalled.
@@ -274,6 +278,15 @@ impl DelayHold {
             return Some(highest);
         }
         None
+    }
+}
+
+/// How often an input that has been silent for `silent` looks for its flow.
+fn search_every(silent: Duration) -> Duration {
+    if silent < SEARCH_FAST {
+        SEARCH_EVERY
+    } else {
+        SEARCH_EVERY_SLOW
     }
 }
 
@@ -588,6 +601,7 @@ impl Inputs {
         let slot = &mut self.slots[index];
         slot.dir = route.as_ref().map(|r| r.domain.clone()).unwrap_or_default();
         slot.searched = None;
+        slot.head_changed = Instant::now();
         slot.route = route;
         slot.inode = None;
         slot.lag.clear();
@@ -608,10 +622,8 @@ impl Inputs {
     /// flow is written now; that it exists there is not enough.
     fn search(&mut self, engine: &mut Engine, index: usize, now: Instant) {
         let slot = &mut self.slots[index];
-        if slot
-            .searched
-            .is_some_and(|t| now.duration_since(t) < SEARCH_EVERY)
-        {
+        let every = search_every(now.duration_since(slot.head_changed));
+        if slot.searched.is_some_and(|t| now.duration_since(t) < every) {
             return;
         }
         slot.searched = Some(now);
@@ -1053,6 +1065,14 @@ pub fn save_configs(path: &std::path::Path, configs: &[InputConfig]) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_silent_input_searches_less_often() {
+        assert_eq!(search_every(Duration::from_secs(1)), SEARCH_EVERY);
+        assert_eq!(search_every(Duration::from_secs(9)), SEARCH_EVERY);
+        assert_eq!(search_every(Duration::from_secs(10)), SEARCH_EVERY_SLOW);
+        assert_eq!(search_every(Duration::from_secs(3600)), SEARCH_EVERY_SLOW);
+    }
 
     #[test]
     fn lag_quantiles() {

@@ -499,7 +499,7 @@ token.
 | `MIXER_OUTPUT_COMMIT_SAMPLES` | one block | Samples per MXL commit of an output (a multiple of the block size). |
 | `MIXER_RT_PRIORITY` | off | SCHED_FIFO priority of the DSP thread, 1–49 (needs CAP_SYS_NICE). |
 | `MIXER_NUMA_LOCAL` | true | true: the process takes a local memory policy at start, which keeps the kernel's automatic NUMA balancing from faulting and moving the DSP thread's pages (set_mempolicy; needs CAP_SYS_NICE under the default seccomp profile). |
-| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. After 1 s without new samples the input also looks every second for its flow in the other directories with the same domain id (an origin and its mirror) and reads the one that is written now. |
+| `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move for this long is stalled and re-opened. After 1 s without new samples the input also looks every second (after 10 s every 2 s) for its flow in the other directories with the same domain id (an origin and its mirror) and reads the one that is written now. It stays on that one, with its delay, also when the first is written again. |
 | `MIXER_INPUT_DELAY_MAX_MS` | 150 | Upper limit of an input's automatic extra delay. |
 | `MIXER_INPUT_DELAY_HOLD_S` | 30 | An automatic delay goes down only after the measured need stayed at least 1 ms lower for this long, and at most once per this time; it goes up at once. |
 | `MIXER_INPUT_DELAY_WINDOW_S` | 300 | An automatic delay covers the worst arrival lag of this window (seconds) plus MIXER_INPUT_DELAY_MARGIN_MS: after a spike it stays up this long (plus the hold time). |

@@ -4,7 +4,8 @@
 - New metric `mxl_audio_mixer_build_info{version,mxl_revision}`.
 - An output domain that already has another id is logged as an error (it was a warning); it is still kept.
 - `docs/contract-conformance.md`: how the mixer meets the media function contract. The README names the state files and the shared memory of the outputs.
-- Fixed: with two directories of the same domain id (an origin and its mirror) an input always read the first one, also when its flow was dead there. After 1 s without new samples it now looks every second for the directory in which the flow is written.
+- Fixed: with two directories of the same domain id (an origin and its mirror) an input always read the first one, also when its flow was dead there. After 1 s without new samples it now looks every second (after 10 s every 2 s) for the directory in which the flow is written.
+- The `domain` of an input in the API is the directory that is read now. It differs from the routed one when the flow was found in another directory with the same domain id.
 - `MXL_CLEANUP_ON_EXIT` reads the domain id again before it removes the directory, and keeps it when another domain is inside.
 - State files are synced to the disk before they replace the old ones: a power loss no longer can leave an empty file.
 - New test `tests/integration/replaced.sh`: a source flow that pauses, goes away or is replaced under the same flow id.
