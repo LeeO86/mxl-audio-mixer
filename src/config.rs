@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use uuid::Uuid;
@@ -224,15 +224,21 @@ pub fn load(env: &HashMap<String, String>) -> Result<Config, ConfigError> {
 /// The common name of `MIXER_STATE_DIR` in every media function.
 const STATE_DIR: &str = "STATE_DIR";
 
-/// Take the value of `second` for `name`; both set to different values is an error.
+/// Take the directory `second` for `name`; both set to different ones is an error. An
+/// empty value is not set.
 fn second_name(
     values: &mut HashMap<String, String>,
     name: &str,
     second: &str,
 ) -> Result<(), ConfigError> {
-    if let Some(value) = values.remove(second) {
-        let first = values.entry(name.into()).or_insert_with(|| value.clone());
-        if *first != value {
+    let set = |v: &String| !v.trim().is_empty();
+    if let Some(value) = values.remove(second).filter(set) {
+        if !values.get(name).is_some_and(set) {
+            values.insert(name.into(), value.clone());
+        }
+        let first = &values[name];
+        // As paths: `/x` and `/x/` are the same.
+        if Path::new(first.trim()) != Path::new(value.trim()) {
             return err(format!(
                 "{name} ({first}) and {second} ({value}) are two names of one setting; set one"
             ));
@@ -1409,6 +1415,19 @@ mod tests {
             dir(&[("MIXER_CONFIG_FILE", file), ("MIXER_STATE_DIR", "/env")]).unwrap(),
             PathBuf::from("/env")
         );
+        // Empty is not set, also in the file; a slash at the end is no difference.
+        for text in [
+            r#"{"STATE_DIR": "", "MIXER_STATE_DIR": "/a"}"#,
+            r#"{"STATE_DIR": "/a", "MIXER_STATE_DIR": " "}"#,
+            r#"{"STATE_DIR": "/a/", "MIXER_STATE_DIR": "/a"}"#,
+        ] {
+            std::fs::write(file, text).unwrap();
+            assert_eq!(
+                dir(&[("MIXER_CONFIG_FILE", file)]).unwrap(),
+                PathBuf::from("/a"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

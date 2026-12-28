@@ -1554,22 +1554,96 @@ impl Control {
             .collect()
     }
 
-    /// An IS-05 activation of the sender `key` with this `master_enable`.
-    pub fn switch_sender(&mut self, key: &str, on: bool, client: &str) -> Result<(), String> {
-        let signal = key.strip_prefix("out-").unwrap_or(key);
+    /// An IS-05 activation of a sender: switch its output on or off. The ids of a
+    /// sender are the mixer's own; one with others is refused.
+    pub fn activate_sender(
+        &mut self,
+        a: &mxl_nmos::Activation,
+        client: &str,
+    ) -> Result<(), String> {
+        use mxl_nmos::{Param, Role};
+        let signal = a.key.strip_prefix("out-").unwrap_or(&a.key);
+        let (domain, flow) = self
+            .outputs
+            .ids(signal)
+            .ok_or_else(|| format!("output {signal} is not published"))?;
+        // What the client staged. A format change after the request was read has put the
+        // new ids there: then the request is fine, and `correct_senders` follows.
+        let mut staged = self.node.staged(Role::Sender, &a.key).unwrap_or_default();
+        let fits = |p: Param, own: uuid::Uuid| p == Param::Auto || p == Param::Id(own);
+        let own = (a.mxl_domain_id, a.mxl_flow_id) == (Some(domain), Some(flow))
+            || fits(staged.mxl_domain_id, domain) && fits(staged.mxl_flow_id, flow);
+        if own {
+            staged.master_enable = a.master_enable;
+        } else {
+            staged.mxl_domain_id = Param::Id(domain);
+            staged.mxl_flow_id = Param::Id(flow);
+        }
+        self.node
+            .set_staged(Role::Sender, &a.key, staged)
+            .map_err(|e| e.to_string())?;
+        if !own {
+            return Err(format!(
+                "this sender writes the flow {flow} in the domain {domain}; leave the ids out, or send these or \"auto\""
+            ));
+        }
         if self
             .outputs
-            .set_enabled(&mut self.engine, &self.node, signal, on)?
+            .set_enabled(&mut self.engine, &self.node, signal, a.master_enable)?
         {
-            let event = if on {
+            let event = if a.master_enable {
                 "sender_enabled"
             } else {
                 "sender_disabled"
             };
-            let sender = self.node.resource_id(mxl_nmos::ResourceType::Sender, key);
-            tracing::info!(output = signal, %sender, client, "{event}");
+            tracing::info!(output = signal, sender = %a.nmos_id, client, "{event}");
         }
         Ok(())
+    }
+
+    /// The domain and flow id of the sender with this NMOS id.
+    pub fn sender_ids(&self, id: uuid::Uuid) -> Option<(uuid::Uuid, uuid::Uuid)> {
+        let slots = self.outputs.slots();
+        let signal = slots.keys().find(|s| {
+            let key = crate::outputs::nmos_key(s);
+            self.node.resource_id(mxl_nmos::ResourceType::Sender, &key) == id
+        })?;
+        self.outputs.ids(signal)
+    }
+
+    /// Put the real ids and state into `/active` (and the staged ids) of senders whose
+    /// format changed while an activation was under way. Call it after activations.
+    pub fn correct_senders(&self) -> Vec<mxl_nmos::SavedConnection> {
+        use mxl_nmos::{Param, Role};
+        for signal in self.outputs.slots().keys() {
+            let key = crate::outputs::nmos_key(signal);
+            let (Some((domain, flow)), Some(active), Some(mut staged)) = (
+                self.outputs.ids(signal),
+                self.node.active(Role::Sender, &key),
+                self.node.staged(Role::Sender, &key),
+            ) else {
+                continue;
+            };
+            if (active.mxl_domain_id, active.mxl_flow_id) == (Some(domain), Some(flow)) {
+                continue;
+            }
+            if staged.mxl_flow_id == Param::from(active.mxl_flow_id) {
+                staged.mxl_domain_id = Param::Id(domain);
+                staged.mxl_flow_id = Param::Id(flow);
+                let _ = self.node.set_staged(Role::Sender, &key, staged);
+            }
+            let _ = self.node.set_active(
+                Role::Sender,
+                &key,
+                mxl_nmos::ActiveConnection {
+                    master_enable: self.outputs.is_enabled(signal),
+                    mxl_domain_id: Some(domain),
+                    mxl_flow_id: Some(flow),
+                    ..active
+                },
+            );
+        }
+        self.node.connections()
     }
 
     /// Saved connections of senders on this mixer's own flows (their ids follow the

@@ -477,7 +477,7 @@ async fn run(mut config: Config) -> ExitCode {
     });
     let mut nmos_stop = stop_rx.clone();
     let nmos_router = clients
-        .watch(node.router())
+        .watch(nmos::own_constraints(node.router(), loop_check.clone()))
         .into_make_service_with_connect_info::<conns::Client>();
     let nmos_task = tokio::spawn(async move {
         axum::serve(conns::Listener::new(nmos_listener), nmos_router)

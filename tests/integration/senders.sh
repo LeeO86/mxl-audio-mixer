@@ -143,6 +143,108 @@ agrees main true
 [[ ! -e "$OWN/$SURROUND.mxl-flow" ]] || fail "the 5.1 flow is still there"
 pass "stereo, 5.1, stereo: another flow id for 5.1, the first one again for stereo"
 
+# Only its own ids: a PATCH with others is refused and changes nothing.
+patch() { # <signal> <body>: the HTTP code
+    curl -s -o "$WORK/patch.json" -w '%{http_code}' -X PATCH -H 'content-type: application/json' \
+        "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender "$1")/staged" -d "$2"
+}
+ids() { # <master_enable> <domain JSON> <flow JSON>
+    echo "{\"master_enable\": $1, \"transport_params\": [{\"mxl_domain_id\": $2, \"mxl_flow_id\": $3}], \"activation\": {\"mode\": \"activate_immediate\"}}"
+}
+DOMAIN=$(domain_id "$OWN")
+[[ "$(json "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender main)/constraints" "(d[0]['mxl_domain_id']['enum'], d[0]['mxl_flow_id']['enum'])")" == "(['$DOMAIN'], ['$MAIN'])" ]] || fail "/constraints does not name only the own ids"
+while read -r domain flow; do
+    code=$(patch main "$(ids true "$domain" "$flow")")
+    [[ "$code" == 500 ]] || fail "a sender with the ids $domain $flow: HTTP $code"
+    grep -q "$MAIN" "$WORK/patch.json" || fail "the answer does not name the right flow: $(cat "$WORK/patch.json")"
+    agrees main true
+done <<EOF2
+"$DOMAIN" "$SURROUND"
+"$DOMAIN" null
+"$(domain_id "$WORK/mxl/tones")" "$MAIN"
+EOF2
+code=$(patch main "$(ids false '"auto"' '"auto"')")
+[[ "$code" == 200 && ! -e "$OWN/$MAIN.mxl-flow" ]] || fail "off with auto: HTTP $code"
+code=$(patch main "$(ids true "\"${DOMAIN^^}\"" "\"${MAIN^^}\"")")
+[[ "$code" == 200 ]] || fail "on with the own ids in capitals: HTTP $code"
+agrees main true
+pass "other ids and null are refused with the right id in the answer; auto and the own ids are taken"
+
+# A scheduled "off" is not lost when the format changes before its time.
+code=$(patch main '{"master_enable": false, "activation": {"mode": "activate_scheduled_relative", "requested_time": "2:0"}}')
+[[ "$code" == 202 ]] || fail "scheduled off: HTTP $code"
+api PUT /api/v1/outputs/main '{"format": "5.1"}' >/dev/null
+[[ "$(out main nmos_enabled)" == True ]] || fail "the format change switched the output off"
+[[ "$(json "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender main)/staged" "(d['master_enable'], d['activation']['mode'])")" == "(False, 'activate_scheduled_relative')" ]] || fail "the scheduled off is gone from /staged"
+is_off() { [[ "$(out main nmos_enabled)" == False ]]; }
+wait_until 5 "the scheduled off" is_off
+sleep 0.3
+agrees main false
+enable main true
+api PUT /api/v1/outputs/main '{"format": "stereo"}' >/dev/null
+agrees main true
+pass "a scheduled off survives a format change"
+
+# Off and on without a pause while the format changes: in the end all agree.
+python3 - "$WEB" "$NMOS" "$(sender main)" <<'EOF2' || fail "NMOS and the mixer disagree after format changes"
+import http.client, json, sys, threading, time
+from urllib.parse import urlsplit
+web, nmos = (http.client.HTTPConnection(urlsplit(a).netloc) for a in sys.argv[1:3])
+base = f"/x-nmos/connection/v1.2/single/senders/{sys.argv[3]}"
+def req(c, method, path, body=None):
+    c.request(method, path, body=json.dumps(body) if body else None, headers={"content-type": "application/json"})
+    r = c.getresponse()
+    return r.status, json.loads(r.read())
+bad, codes = 0, {}
+def hammer(stop):
+    c = http.client.HTTPConnection(urlsplit(sys.argv[2]).netloc)
+    on = False
+    while not stop.is_set():
+        code, _ = req(c, "PATCH", base + "/staged", {"master_enable": on, "activation": {"mode": "activate_immediate"}})
+        codes[code] = codes.get(code, 0) + 1
+        on = not on
+for i in range(120):
+    stop = threading.Event()
+    t = threading.Thread(target=hammer, args=(stop,))
+    t.start()
+    time.sleep(0.01)
+    req(web, "PUT", "/api/v1/outputs/main", {"format": "stereo" if i % 2 else "5.1"})
+    stop.set()
+    t.join()
+    o = next(o for o in req(web, "GET", "/api/v1/status")[1]["outputs"] if o["signal"] == "main")
+    want = (o["nmos_enabled"], o["mxl_flow_id"])
+    for view in ("active", "staged"):
+        d = req(nmos, "GET", f"{base}/{view}")[1]
+        got = (d["master_enable"], d["transport_params"][0]["mxl_flow_id"])
+        if got != want:
+            bad += 1
+            print(i, view, got, want)
+print("disagree:", bad, "codes:", codes)
+sys.exit(bad != 0 or set(codes) != {200})
+EOF2
+enable main true
+agrees main true
+pass "120 format changes under constant off and on: every PATCH taken, NMOS and the mixer agree"
+
+# Killed while on, off at the next start (as after a downgrade): the old flow goes.
+# With its MediaMTX, which keeps its ports else.
+mapfile -t children < <(pgrep -P "$MIXER_PID")
+kill -KILL "$MIXER_PID" "${children[@]}"
+wait "$MIXER_PID" 2>/dev/null || true
+[[ -e "$OWN/$MAIN.mxl-flow" ]] || fail "no flow left by the killed mixer"
+state=$(find "$WORK" -name outputs.json)
+python3 - "$state" <<'EOF2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["main"]["enabled"] = False
+json.dump(d, open(sys.argv[1], "w"))
+EOF2
+start_mixer "${SETTINGS[@]}"
+wait_until 10 "readiness" http_ok "$WEB/readyz"
+agrees main false
+agrees aux true
+pass "the flow a killed mixer left is removed when its output is off"
+
 # Unpublished while off, then published again: a new output is on.
 enable main false
 api DELETE /api/v1/outputs/main >/dev/null

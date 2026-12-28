@@ -229,7 +229,10 @@ impl Outputs {
         // A sender that is off has no writer to wait for.
         let released = gone.iter().filter(|s| self.is_enabled(s)).count();
         for signal in gone {
-            self.unpublish(engine, node, &signal);
+            // With another format the sender stays: a pending scheduled activation
+            // is kept, and the sender never answers 404.
+            let erase = !specs.iter().any(|o| o.signal == signal);
+            self.unpublish(engine, node, &signal, erase);
         }
         // Writers come back from the DSP thread and are freed (deleting their
         // flows) before a flow id is created again.
@@ -261,12 +264,19 @@ impl Outputs {
                 None => {
                     if let Err(e) = self.publish(engine, node, spec) {
                         tracing::error!("output {}: {e}", spec.signal);
+                        // The sender of the format before.
+                        let _ = node.erase(ResourceType::Source, &nmos_key(&spec.signal));
                         errors.push(format!("output {}: {e}", spec.signal));
                     }
                 }
             }
         }
         errors
+    }
+
+    /// The domain and flow id of a published output.
+    pub fn ids(&self, signal: &str) -> Option<(Uuid, Uuid)> {
+        self.published.get(signal).map(|p| (self.domain_id, p.flow))
     }
 
     /// The writer of an output's flow.
@@ -334,6 +344,7 @@ impl Outputs {
             let output = self.open(node, spec, flow)?;
             engine.send(Command::SetOutput { slot, output });
         }
+        self.remove_dead_flows(&spec.signal, flow);
         self.nmos(node, spec, flow, true)
             .map_err(|e| format!("NMOS: {e}"))?;
         tracing::info!(output = %spec.signal, %flow, channels = spec.format.channels(), commit = spec.commit, "output published");
@@ -346,6 +357,24 @@ impl Outputs {
             },
         );
         Ok(())
+    }
+
+    /// Flows of this output that nobody writes: a killed process left them, and this
+    /// one writes another flow id, or none because the output is off.
+    fn remove_dead_flows(&self, signal: &str, flow: Uuid) {
+        let own = Format::ALL.map(|f| f.channels());
+        // 0 is no channel count: the plain id.
+        let ids = own
+            .iter()
+            .map(|&n| flow_key(signal, n, 0))
+            .chain([flow_key(signal, 0, 0)]);
+        for id in ids.map(|key| ids::derive_id(&self.seed, &key)) {
+            if (id != flow || !self.is_enabled(signal))
+                && crate::mxlio::domain::remove_dead_flow(&self.domain_dir, self.domain_id, id)
+            {
+                tracing::info!(output = signal, flow = %id, "flow of a killed process removed");
+            }
+        }
     }
 
     fn nmos(
@@ -383,6 +412,9 @@ impl Outputs {
         f.description = description.clone();
         mxl_nmos::add_group_hint(&mut f.tags, &spec.name, "Audio");
         node.insert_flow(f)?;
+        let before = node
+            .staged(Role::Sender, &key)
+            .zip(node.active(Role::Sender, &key));
         let mut sender = Sender::mxl(&key, &key, DEVICE_KEY);
         sender.label = spec.name.clone();
         sender.description = description;
@@ -392,14 +424,22 @@ impl Outputs {
         node.insert_sender(sender)?;
         if first {
             let master_enable = self.is_enabled(&spec.signal);
+            // After a format change only the ids are new: what a controller has staged
+            // (a scheduled "off") stays.
+            let (staged, active) = before.unwrap_or((
+                StagedConnection {
+                    master_enable,
+                    ..Default::default()
+                },
+                ActiveConnection::default(),
+            ));
             node.set_staged(
                 Role::Sender,
                 &key,
                 StagedConnection {
-                    master_enable,
-                    peer_id: None,
                     mxl_domain_id: Some(self.domain_id).into(),
                     mxl_flow_id: Some(flow).into(),
+                    ..staged
                 },
             )?;
             node.set_active(
@@ -407,22 +447,25 @@ impl Outputs {
                 &key,
                 ActiveConnection {
                     master_enable,
-                    peer_id: None,
                     mxl_domain_id: Some(self.domain_id),
                     mxl_flow_id: Some(flow),
+                    ..active
                 },
             )?;
         }
         Ok(())
     }
 
-    fn unpublish(&mut self, engine: &mut Engine, node: &Node, signal: &str) {
+    /// Release the writer; `erase`: and its NMOS resources.
+    fn unpublish(&mut self, engine: &mut Engine, node: &Node, signal: &str, erase: bool) {
         let Some(p) = self.published.remove(signal) else {
             return;
         };
         engine.send(Command::ClearOutput { slot: p.slot });
-        if let Err(e) = node.erase(ResourceType::Source, &nmos_key(signal)) {
-            tracing::warn!(output = signal, "NMOS erase: {e}");
+        if erase {
+            if let Err(e) = node.erase(ResourceType::Source, &nmos_key(signal)) {
+                tracing::warn!(output = signal, "NMOS erase: {e}");
+            }
         }
         tracing::info!(output = signal, flow = %p.flow, "output unpublished");
     }
