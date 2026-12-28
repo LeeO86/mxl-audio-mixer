@@ -63,7 +63,7 @@ pub fn receiver(input: &InputConfig) -> Receiver {
 /// The control side for the IS-05 loop check (D1), set once it exists.
 pub type LoopCheck = Arc<std::sync::OnceLock<Arc<Mutex<crate::control::Control>>>>;
 
-/// The client of the last change sent to the NMOS port, for the log of a sender that is
+/// The last client that sent a change to the NMOS port, for the log of a sender that is
 /// switched on or off: the activation itself does not say who sent it.
 #[derive(Clone, Default)]
 pub struct LastClient(Arc<Mutex<Option<IpAddr>>>);
@@ -90,6 +90,44 @@ impl LastClient {
     }
 }
 
+/// `router` with the IS-05 `/constraints` of the senders: only their own domain and
+/// flow id, as an activation with others is refused. (The crate names every domain.)
+pub fn own_constraints(router: axum::Router, control: LoopCheck) -> axum::Router {
+    use axum::extract::{Request, State};
+    use axum::middleware::Next;
+    use axum::response::Response;
+    async fn answer(State(control): State<LoopCheck>, req: Request, next: Next) -> Response {
+        let sender = req
+            .uri()
+            .path()
+            .trim_end_matches('/')
+            .strip_prefix("/x-nmos/connection/v1.2/single/senders/")
+            .and_then(|p| p.strip_suffix("/constraints"))
+            .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        let get = req.method() == axum::http::Method::GET;
+        let mut response = next.run(req).await;
+        if let (true, Some(id), Some(control)) = (get, sender, control.get()) {
+            let ids = control
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .sender_ids(id);
+            if let Some((domain, flow)) = ids {
+                let body = json!([{
+                    "mxl_domain_id": {"enum": [domain]},
+                    "mxl_flow_id": {"enum": [flow]}
+                }]);
+                // The crate's headers (CORS) stay.
+                response
+                    .headers_mut()
+                    .remove(axum::http::header::CONTENT_LENGTH);
+                *response.body_mut() = body.to_string().into();
+            }
+        }
+        response
+    }
+    router.layer(axum::middleware::from_fn_with_state(control, answer))
+}
+
 /// Build the node. Activations of receivers go to `routes`; the callback accepts
 /// at once and never waits for media (§3.1). A sender is switched on or off before
 /// the answer, so `/active` never shows a state that is not real.
@@ -103,6 +141,7 @@ pub fn build(
 ) -> Result<Node, mxl_nmos::Error> {
     let scan = config.scan_path.clone();
     let own = config.output_domain_dir.clone();
+    let loop_check_saved = loop_check.clone();
     let implementation = NodeImplementation::new(move |activation| {
         let routes = routes.clone();
         let loop_check = loop_check.clone();
@@ -117,7 +156,7 @@ pub fn build(
                 return control
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .switch_sender(&activation.key, activation.master_enable, &client)
+                    .activate_sender(&activation, &client)
                     .map_err(mxl_nmos::Rejected);
             }
             if activation.role == Role::Receiver {
@@ -163,6 +202,13 @@ pub fn build(
             .collect()
     })
     .on_connections_changed(move |all| {
+        let all = match loop_check_saved.get() {
+            Some(c) => c
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .correct_senders(),
+            None => all,
+        };
         if let Err(err) = crate::state::save_connections(&connections_path, &all) {
             tracing::error!("saving the IS-05 connections failed: {err}");
         }

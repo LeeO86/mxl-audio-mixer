@@ -424,6 +424,7 @@ async fn import(State(app): State<App>, body: axum::body::Bytes) -> Response {
     }
     app.control().fit_senders(&mut show.connections, false);
     let failed = app.node.restore(show.connections).await;
+    app.control().correct_senders();
     Json(json!({
         "imported": true,
         "rejected_connections": failed.iter().map(|(_, key, reason)| json!({"key": key, "reason": reason})).collect::<Vec<_>>(),

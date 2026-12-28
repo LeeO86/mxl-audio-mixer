@@ -763,7 +763,10 @@ an id gets `strip-<n>` or `bus-<n>`.
   The state survives a restart (`outputs.json`); an output that is unpublished and
   published again is on. The UI shows "off by NMOS" (header, Routing, NMOS), the
   status `nmos_enabled: false`, the metrics `sender_enabled{sender}` 0, the log
-  `sender_disabled` / `sender_enabled` with the client's address. Before 1.9.0 the
+  `sender_disabled` / `sender_enabled` with the address of the last client that sent a
+  change to the NMOS port. The sender takes only its own domain and flow id (or `"auto"`,
+  or none in the PATCH); others are refused with 500, and `/constraints` names
+  the right ones. Before 1.9.0 the
   mixer accepted `false` and wrote on; an output "off" in the state of such a version
   stays on after the update.
 - **Virtual output** (`MIXER_OUTPUT_FLOWS`, `MIXER_OUTPUTS`): a fixed output the
@@ -1384,7 +1387,8 @@ re-created writers, a writer 30 ms late), `tests/integration/replaced.sh` (a sou
 that pauses, goes away with or without its domain, or is replaced under the same id;
 an activation with unchanged parameters), `tests/integration/senders.sh`
 (`master_enable` of the outputs: off, on, over a restart and a format change; flow
-ids per channel count), `tests/integration/mix.sh` (the mix
+ids per channel count; foreign ids refused; a scheduled off and constant switching
+over format changes; the flow of a killed process), `tests/integration/mix.sh` (the mix
 end to end: sample-exact output checks with `mxl-mixer-probe`, plan swaps that
 leave other paths untouched, meters, the NMOS sender, a restart with a downstream
 reader, unpublish, loop rejection, a subgroup as a label, a deleted bus's
@@ -1460,7 +1464,7 @@ the timestamps) and `mxl-mixer-probe` (a reader that checks a flow against the t
 
 MIT ([`LICENSE`](LICENSE)). Everything the image ships, with version, licence and
 source, is in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) (also in the image under
-`/usr/share/doc/mxl-audio-mixer`, with the texts). Dependencies: `mxl` / `mxl-sys` (Apache-2.0,
+`/usr/share/doc/mxl-audio-mixer`, with the texts); the Ubuntu base image has its own licences. Dependencies: `mxl` / `mxl-sys` (Apache-2.0,
 dmf-mxl), `mxl-nmos` (MIT OR Apache-2.0), libopus (BSD-3-Clause, linked statically
 through `opusic-sys`; its notice is in the image under `/usr/share/doc/libopus`),
 ONNX Runtime 1.31 (MIT, Microsoft, linked statically through `ort`, MIT OR

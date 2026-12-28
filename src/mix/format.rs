@@ -45,6 +45,16 @@ impl Format {
         }
     }
 
+    pub const ALL: [Format; 7] = [
+        Format::Mono,
+        Format::Stereo,
+        Format::Lcr,
+        Format::Surround51,
+        Format::Surround71,
+        Format::Surround514,
+        Format::Surround714,
+    ];
+
     pub fn channels(self) -> usize {
         self.labels().len()
     }
@@ -394,15 +404,7 @@ fn fold(label: &str, dst: Format, gain: f64, laws: &Laws, add: &mut dyn FnMut(us
 mod tests {
     use super::*;
 
-    const ALL: [Format; 7] = [
-        Format::Mono,
-        Format::Stereo,
-        Format::Lcr,
-        Format::Surround51,
-        Format::Surround71,
-        Format::Surround514,
-        Format::Surround714,
-    ];
+    const ALL: [Format; 7] = Format::ALL;
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
