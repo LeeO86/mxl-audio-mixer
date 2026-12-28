@@ -83,8 +83,8 @@ api PUT /api/v1/virtual-outputs/1 '{"source": {"monitor": "cr"}}' >/dev/null
 pass "PGM from the control-room monitor"
 
 # A late DSP thread (a busy or shared CPU) sends its blocks late, not as silence: the
-# mixer is stopped for 8 ms, 20 times during a probe. The probe reads 25 ms behind the
-# offset the output needs anyway: a commit later than that is a failed read. The
+# mixer is stopped for 8 ms, 20 times during a probe. The probe reads 20 ms behind the
+# offset the output needs anyway and waits up to 5 ms: a later commit is a failed read. The
 # input's fixed delay keeps a late tone writer out of it; a stop the machine made
 # longer than the 20 ms of catch-up shows as a miss: measure again.
 OUT_FLOW=$CLEAN
@@ -92,7 +92,7 @@ api PUT /api/v1/virtual-outputs/2 '{"source": {"signal": "main"}}' >/dev/null
 api PATCH /api/v1/inputs/1 '{"extra_delay": 20}' >/dev/null
 sleep 0.5
 write_delay=$(curl -fsS "$WEB/metrics" | sed -n 's/^mxl_audio_mixer_output_write_delay_ms{output="vout:2"} //p')
-behind=$(python3 -c "print(round($write_delay + 25))")
+behind=$(python3 -c "print(round($write_delay + 20))")
 for attempt in 1 2 3 4 5; do
     before=$(glitches)
     python3 - "$MIXER_PID" <<'EOF2' &
@@ -115,7 +115,7 @@ EOF2
 done
 grep -q 'DSP thread late' "$IT_OUT/vouts-mixer.log" || fail "no log line about the late DSP thread"
 api PATCH /api/v1/inputs/1 '{"extra_delay": "auto"}' >/dev/null
-pass "20 stops of 8 ms: no sample lost $behind ms behind (write delay $write_delay ms + 25), logged"
+pass "20 stops of 8 ms: no sample lost $behind ms behind (write delay $write_delay ms + 20), logged"
 
 # The monitor's two feeds (C6), with a PFL pressed: clean stays the main bus,
 # speaker has the monitor's level and follows the solo.
