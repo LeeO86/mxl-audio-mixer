@@ -521,7 +521,7 @@ async fn metrics(State(app): State<App>) -> Response {
     metric(
         "dsp_deadline_misses_total",
         "counter",
-        "Blocks skipped (silence) because the DSP thread was still busy or not yet awake at their end (1.6.0: once per block lost).",
+        "Blocks skipped (silence) because the DSP thread was more than 20 ms behind (once per block lost).",
         vec![format!(" {}", c.deadline_misses.load(Ordering::Relaxed))],
     );
     let mut cumulative = 0u64;

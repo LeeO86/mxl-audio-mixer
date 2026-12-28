@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Fixed: when the DSP thread was late by one block (2 ms) or more, the next blocks went out as silence on every output: a short hole with a click. Now it works off the blocks it is behind, up to 20 ms. They leave late but complete. Only a longer stall still skips blocks and counts them in `dsp_deadline_misses_total`, so this counter rises much less; stalls stay visible in `dsp_wake_late_seconds` and `dsp_block_seconds`.
+- New log line `DSP thread late` (at most 10 a minute) when the DSP thread was two blocks (4 ms) late or more, or skipped blocks: how late it woke, the time of the block, its CPU time, page faults and context switches. It shows whether the mixer worked too long or the thread was not running.
+- Grafana: a panel with the wake-ups more than 2 ms late, which the miss counter no longer shows.
 - `/readyz` answers 503 with a `reason` until the output flows existed and, with a registry, the node was registered once. After that a lost registry no longer changes it: media goes on, so the function stays ready. The registration now is `nmos_registered` in the body and the new metric `mxl_audio_mixer_nmos_registered`.
 - New metric `mxl_audio_mixer_build_info{version,mxl_revision}`.
 - An output domain that already has another id is logged as an error (it was a warning); it is still kept.

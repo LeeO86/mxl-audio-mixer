@@ -435,6 +435,34 @@
           "legendFormat": "{{signal}}"
         }
       ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "DSP wake-ups over 2 ms late / min",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(mxl_audio_mixer_dsp_wake_late_seconds_count{instance=~\"$instance\"}[1m]) - ignoring(le) increase(mxl_audio_mixer_dsp_wake_late_seconds_bucket{instance=~\"$instance\",le=\"0.002\"}[1m])",
+          "legendFormat": "{{instance}}"
+        }
+      ]
     }
   ]
 }
