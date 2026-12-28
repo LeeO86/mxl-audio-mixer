@@ -40,7 +40,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { name: "MXL_CLEANUP_ON_EXIT", default: "false", description: "Remove the own output domain directory on SIGTERM (not one that has another domain id, a domain inside or a flow that another process writes)." },
     Setting { name: "SHUTDOWN_TIMEOUT_S", default: "10", description: "Time for the SIGTERM sequence (1–120)." },
     Setting { name: "MIXER_CONFIG_FILE", default: "unset", description: "JSON file with any of these settings (environment wins)." },
-    Setting { name: "MIXER_STATE_DIR", default: "/config", description: "Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78." },
+    Setting { name: "MIXER_STATE_DIR", default: "/config", description: "Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. Second name: STATE_DIR (both set and different: exit 78)." },
     Setting { name: "MIXER_LOG_LEVEL", default: "info", description: "Log level: error, warn, info, debug, trace." },
     Setting { name: "MIXER_INPUT_FLOWS", default: "16", description: "Number of MXL audio inputs (NMOS receivers), 1–256." },
     Setting { name: "MIXER_OUTPUT_FLOWS", default: "length of MIXER_OUTPUTS, else 0", description: "Number of virtual outputs, 0–64: fixed MXL flows and NMOS senders (out-vout:1 …) the designer can wire; the operator picks what feeds each. 0: only the published outputs." },
@@ -203,20 +203,42 @@ pub fn from_env() -> Result<Config, ConfigError> {
 
 /// Read the settings from `env` (and the file it names).
 pub fn load(env: &HashMap<String, String>) -> Result<Config, ConfigError> {
-    let env: HashMap<String, String> = env
+    let mut env: HashMap<String, String> = env
         .iter()
         .filter(|(_, v)| !v.trim().is_empty())
         .map(|(k, v)| (k.clone(), v.trim().to_string()))
         .collect();
-    let file = match env.get("MIXER_CONFIG_FILE") {
+    let mut file = match env.get("MIXER_CONFIG_FILE") {
         Some(path) => read_file(path)?,
         None => HashMap::new(),
     };
+    second_name(&mut env, "MIXER_STATE_DIR", STATE_DIR)?;
+    second_name(&mut file, "MIXER_STATE_DIR", STATE_DIR)?;
     Parser {
         env: &env,
         file: &file,
     }
     .config()
+}
+
+/// The common name of `MIXER_STATE_DIR` in every media function.
+const STATE_DIR: &str = "STATE_DIR";
+
+/// Take the value of `second` for `name`; both set to different values is an error.
+fn second_name(
+    values: &mut HashMap<String, String>,
+    name: &str,
+    second: &str,
+) -> Result<(), ConfigError> {
+    if let Some(value) = values.remove(second) {
+        let first = values.entry(name.into()).or_insert_with(|| value.clone());
+        if *first != value {
+            return err(format!(
+                "{name} ({first}) and {second} ({value}) are two names of one setting; set one"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_file(path: &str) -> Result<HashMap<String, String>, ConfigError> {
@@ -229,7 +251,7 @@ fn read_file(path: &str) -> Result<HashMap<String, String>, ConfigError> {
         .ok_or_else(|| ConfigError("MIXER_CONFIG_FILE must hold a JSON object".into()))?;
     let mut out = HashMap::new();
     for (key, value) in object {
-        if !SETTINGS.iter().any(|s| s.name == key) {
+        if key != STATE_DIR && !SETTINGS.iter().any(|s| s.name == key) {
             return err(format!("unknown setting {key} in MIXER_CONFIG_FILE"));
         }
         let text = match value {
@@ -788,6 +810,13 @@ impl Config {
                 *value = text.clone();
             }
         }
+    }
+
+    /// `MXL_OUTPUT_DOMAIN_ID` is set, not derived from the seed.
+    pub fn output_domain_id_set(&self) -> bool {
+        self.values
+            .iter()
+            .any(|(name, _, origin)| *name == "MXL_OUTPUT_DOMAIN_ID" && *origin != Origin::Default)
     }
 
     fn value_text(&self, name: &str) -> String {
@@ -1355,6 +1384,47 @@ mod tests {
         ] {
             assert!(load_vars(&vars).is_err(), "{vars:?}");
         }
+    }
+
+    #[test]
+    fn state_dir_has_two_names() {
+        let dir = |vars: &[(&str, &str)]| load_vars(vars).map(|c| c.state_dir);
+        assert_eq!(dir(&[("STATE_DIR", "/a")]).unwrap(), PathBuf::from("/a"));
+        assert_eq!(
+            dir(&[("STATE_DIR", "/a"), ("MIXER_STATE_DIR", "/a")]).unwrap(),
+            PathBuf::from("/a")
+        );
+        let e = dir(&[("STATE_DIR", "/a"), ("MIXER_STATE_DIR", "/b")]).unwrap_err();
+        assert!(e.0.contains("MIXER_STATE_DIR") && e.0.contains("/a"), "{e}");
+        // The environment wins over the file, also under the other name.
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("c.json");
+        std::fs::write(&file, r#"{"STATE_DIR": "/file"}"#).unwrap();
+        let file = file.to_str().unwrap();
+        assert_eq!(
+            dir(&[("MIXER_CONFIG_FILE", file)]).unwrap(),
+            PathBuf::from("/file")
+        );
+        assert_eq!(
+            dir(&[("MIXER_CONFIG_FILE", file), ("MIXER_STATE_DIR", "/env")]).unwrap(),
+            PathBuf::from("/env")
+        );
+    }
+
+    #[test]
+    fn yes_and_no_in_any_case_and_nothing_else() {
+        for on in ["true", "1", "YES", "On"] {
+            assert!(
+                load_vars(&[("MXL_CLEANUP_ON_EXIT", on)])
+                    .unwrap()
+                    .cleanup_on_exit
+            );
+        }
+        for off in ["false", "0", "No", "OFF"] {
+            assert!(!load_vars(&[("MIXER_NUMA_LOCAL", off)]).unwrap().numa_local);
+        }
+        let e = load_vars(&[("TSL_ENABLE", "enabled")]).unwrap_err();
+        assert!(e.0.contains("TSL_ENABLE"), "{e}");
     }
 
     #[test]

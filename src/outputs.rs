@@ -1,10 +1,12 @@
 //! Published outputs (§4.3): an MXL writer in the own domain and an NMOS Source,
 //! Flow and Sender per published signal. The MXL flow id derives from
 //! `NMOS_SEED` and the signal id, so downstream readers find the same flow after a
-//! restart. Writers stay open across plan swaps; unpublishing releases the writer,
-//! which deletes the flow.
+//! restart; another channel count than the output had first gives another id, because
+//! the format of a flow never changes. Writers stay open across plan swaps;
+//! unpublishing, or an IS-05 activation with `master_enable: false`, releases the
+//! writer, which deletes the flow.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +15,7 @@ use mxl_nmos::{
     ids, media_types, ActiveConnection, Channel, Flow, Node, Rational, ResourceType, Role, Sender,
     Source, StagedConnection,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::engine::{Command, Engine, OutputWriter, Returned, MAX_OUTPUTS};
@@ -39,6 +41,15 @@ struct Published {
     flow: Uuid,
 }
 
+/// What is kept of an output over a restart (`outputs.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    /// The channel count it had first: this one has the plain flow id.
+    channels: usize,
+    /// Off by IS-05 (`master_enable: false`): published, but no flow is written.
+    enabled: bool,
+}
+
 /// An output's state for the API and the metrics.
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputStatus {
@@ -49,6 +60,8 @@ pub struct OutputStatus {
     pub commit_samples: u32,
     pub mxl_flow_id: Uuid,
     pub nmos_sender_id: Uuid,
+    /// `false`: switched off by IS-05 (`master_enable: false`), no flow is written.
+    pub nmos_enabled: bool,
     /// The slot of a virtual output (C7, signal `vout:<key or slot>`); `null`: published.
     pub virtual_output: Option<usize>,
     pub blocks: u64,
@@ -103,6 +116,10 @@ pub struct Outputs {
     label: String,
     history_ns: u64,
     published: HashMap<String, Published>,
+    /// Per signal, also of outputs that are not published now: an output that comes
+    /// back with another channel count must not take the old flow id.
+    kept: BTreeMap<String, Kept>,
+    kept_path: PathBuf,
 }
 
 impl Outputs {
@@ -113,7 +130,9 @@ impl Outputs {
         seed: &str,
         label: &str,
         history_ns: u64,
+        state_dir: &Path,
     ) -> Result<Self, String> {
+        let kept_path = state_dir.join("outputs.json");
         Ok(Self {
             instance: Arc::new(WriterInstance::new(api, domain_dir)?),
             domain_dir: domain_dir.to_path_buf(),
@@ -122,11 +141,62 @@ impl Outputs {
             label: label.to_string(),
             history_ns,
             published: HashMap::new(),
+            kept: load_kept(&kept_path),
+            kept_path,
         })
     }
 
-    pub fn mxl_flow_id(&self, signal: &str) -> Uuid {
-        ids::derive_id(&self.seed, &format!("output/{signal}/mxl-flow"))
+    /// The flow id of `signal` with this many channels.
+    fn mxl_flow_id(&self, signal: &str, channels: usize) -> Uuid {
+        let first = self.kept.get(signal).map_or(channels, |k| k.channels);
+        ids::derive_id(&self.seed, &flow_key(signal, channels, first))
+    }
+
+    /// Not switched off by IS-05.
+    pub fn is_enabled(&self, signal: &str) -> bool {
+        self.kept.get(signal).is_none_or(|k| k.enabled)
+    }
+
+    fn save_kept(&self) {
+        let body = serde_json::to_vec_pretty(&self.kept).unwrap_or_default();
+        if let Err(e) = crate::state::write_atomic(&self.kept_path, &body) {
+            tracing::error!("saving the state of the outputs: {e}");
+        }
+    }
+
+    /// Switch the sender of `signal` on or off (IS-05 `master_enable`): off releases
+    /// its writer, so the flow goes; on makes the same flow again. `false`: it was so
+    /// already. The other outputs go on.
+    pub fn set_enabled(
+        &mut self,
+        engine: &mut Engine,
+        node: &Node,
+        signal: &str,
+        on: bool,
+    ) -> Result<bool, String> {
+        let Some(p) = self.published.get(signal) else {
+            return Err(format!("output {signal} is not published"));
+        };
+        if self.is_enabled(signal) == on {
+            return Ok(false);
+        }
+        if on {
+            // A writer the DSP thread gave back late would delete the new flow.
+            engine.collect();
+            let output = self.open(node, &p.spec, p.flow)?;
+            engine.send(Command::SetOutput {
+                slot: p.slot,
+                output,
+            });
+        } else {
+            engine.send(Command::ClearOutput { slot: p.slot });
+            reclaim(engine, 1);
+        }
+        if let Some(k) = self.kept.get_mut(signal) {
+            k.enabled = on;
+        }
+        self.save_kept();
+        Ok(true)
     }
 
     pub fn is_published(&self, signal: &str) -> bool {
@@ -156,13 +226,28 @@ impl Outputs {
             })
             .map(|(s, _)| s.clone())
             .collect();
-        let released = gone.len();
+        // A sender that is off has no writer to wait for.
+        let released = gone.iter().filter(|s| self.is_enabled(s)).count();
         for signal in gone {
             self.unpublish(engine, node, &signal);
         }
         // Writers come back from the DSP thread and are freed (deleting their
         // flows) before a flow id is created again.
         reclaim(engine, released);
+        let before = self.kept.clone();
+        for (signal, k) in &mut self.kept {
+            // Unpublished: it is on when it is published again.
+            k.enabled |= !specs.iter().any(|o| &o.signal == signal);
+        }
+        for spec in specs {
+            self.kept.entry(spec.signal.clone()).or_insert(Kept {
+                channels: spec.format.channels(),
+                enabled: true,
+            });
+        }
+        if self.kept != before {
+            self.save_kept();
+        }
         for spec in specs {
             match self.published.get_mut(&spec.signal) {
                 Some(p) if p.spec.name != spec.name => {
@@ -184,17 +269,13 @@ impl Outputs {
         errors
     }
 
-    fn publish(
-        &mut self,
-        engine: &mut Engine,
+    /// The writer of an output's flow.
+    fn open(
+        &self,
         node: &Node,
         spec: &OutputSpec,
-    ) -> Result<(), String> {
-        let used: Vec<usize> = self.published.values().map(|p| p.slot).collect();
-        let slot = (0..MAX_OUTPUTS)
-            .find(|s| !used.contains(s))
-            .ok_or("no free output slot")?;
-        let flow = self.mxl_flow_id(&spec.signal);
+        flow: Uuid,
+    ) -> Result<Box<OutputWriter>, String> {
         let key = nmos_key(&spec.signal);
         let def = serde_json::json!({
             "id": flow.to_string(),
@@ -212,12 +293,19 @@ impl Outputs {
             "bit_depth": 32
         });
         // The domain can be gone (removed by another instance that stopped).
-        crate::mxlio::domain::ensure_output_domain(
+        let domain = crate::mxlio::domain::ensure_output_domain(
             &self.domain_dir,
             self.domain_id,
             &self.label,
             self.history_ns,
         )?;
+        if domain.foreign {
+            return Err(format!(
+                "{} belongs to the domain {} now",
+                self.domain_dir.display(),
+                domain.id
+            ));
+        }
         let writer = self
             .instance
             .create_samples_writer(&def.to_string(), spec.commit)?;
@@ -228,10 +316,24 @@ impl Outputs {
                 spec.format.channels()
             ));
         }
-        engine.send(Command::SetOutput {
-            slot,
-            output: Box::new(OutputWriter::new(writer, spec.commit as usize)),
-        });
+        Ok(Box::new(OutputWriter::new(writer, spec.commit as usize)))
+    }
+
+    fn publish(
+        &mut self,
+        engine: &mut Engine,
+        node: &Node,
+        spec: &OutputSpec,
+    ) -> Result<(), String> {
+        let used: Vec<usize> = self.published.values().map(|p| p.slot).collect();
+        let slot = (0..MAX_OUTPUTS)
+            .find(|s| !used.contains(s))
+            .ok_or("no free output slot")?;
+        let flow = self.mxl_flow_id(&spec.signal, spec.format.channels());
+        if self.is_enabled(&spec.signal) {
+            let output = self.open(node, spec, flow)?;
+            engine.send(Command::SetOutput { slot, output });
+        }
         self.nmos(node, spec, flow, true)
             .map_err(|e| format!("NMOS: {e}"))?;
         tracing::info!(output = %spec.signal, %flow, channels = spec.format.channels(), commit = spec.commit, "output published");
@@ -289,11 +391,12 @@ impl Outputs {
         mxl_nmos::add_group_hint(&mut sender.tags, &spec.name, "Audio");
         node.insert_sender(sender)?;
         if first {
+            let master_enable = self.is_enabled(&spec.signal);
             node.set_staged(
                 Role::Sender,
                 &key,
                 StagedConnection {
-                    master_enable: true,
+                    master_enable,
                     peer_id: None,
                     mxl_domain_id: Some(self.domain_id).into(),
                     mxl_flow_id: Some(flow).into(),
@@ -303,7 +406,7 @@ impl Outputs {
                 Role::Sender,
                 &key,
                 ActiveConnection {
-                    master_enable: true,
+                    master_enable,
                     peer_id: None,
                     mxl_domain_id: Some(self.domain_id),
                     mxl_flow_id: Some(flow),
@@ -340,6 +443,7 @@ impl Outputs {
                     mxl_flow_id: p.flow,
                     nmos_sender_id: node
                         .resource_id(ResourceType::Sender, &nmos_key(&p.spec.signal)),
+                    nmos_enabled: self.is_enabled(&p.spec.signal),
                     virtual_output: p.spec.virtual_slot,
                     blocks: c.blocks.load(Relaxed),
                     commits: c.commits.load(Relaxed),
@@ -360,6 +464,29 @@ impl Outputs {
     }
 }
 
+/// The name a flow id derives from. An output with the channel count it had `first`
+/// has the plain one (as before 1.9.0); any other count is another flow.
+fn flow_key(signal: &str, channels: usize, first: usize) -> String {
+    if channels == first {
+        format!("output/{signal}/mxl-flow")
+    } else {
+        format!("output/{signal}/mxl-flow/{channels}ch")
+    }
+}
+
+fn load_kept(path: &Path) -> BTreeMap<String, Kept> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            tracing::error!(
+                "{} is not readable ({e}): every sender starts switched on",
+                path.display()
+            );
+            BTreeMap::new()
+        }),
+        Err(_) => BTreeMap::new(),
+    }
+}
+
 /// Wait until the DSP thread has handed back `writers` released writers (at most
 /// 200 ms) and free them.
 fn reclaim(engine: &mut Engine, mut writers: usize) {
@@ -374,5 +501,29 @@ fn reclaim(engine: &mut Engine, mut writers: usize) {
             }
             Err(_) => std::thread::sleep(Duration::from_millis(1)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_channel_count_is_another_flow() {
+        // The first format keeps the id of 1.8.0.
+        assert_eq!(flow_key("main", 2, 2), "output/main/mxl-flow");
+        assert_eq!(flow_key("main", 6, 2), "output/main/mxl-flow/6ch");
+        assert_eq!(flow_key("main", 6, 6), "output/main/mxl-flow");
+    }
+
+    #[test]
+    fn a_broken_state_file_starts_with_every_sender_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outputs.json");
+        assert!(load_kept(&path).is_empty());
+        std::fs::write(&path, "{").unwrap();
+        assert!(load_kept(&path).is_empty());
+        std::fs::write(&path, r#"{"main": {"channels": 2, "enabled": false}}"#).unwrap();
+        assert!(!load_kept(&path)["main"].enabled);
     }
 }

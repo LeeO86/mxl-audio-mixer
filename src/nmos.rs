@@ -4,10 +4,14 @@
 use std::path::PathBuf;
 
 use mxl_nmos::{
-    media_types, Device, Format, MxlDomain, Node, NodeImplementation, Receiver, ReceiverCaps, Role,
+    media_types, Cause, Device, Format, MxlDomain, Node, NodeImplementation, Receiver,
+    ReceiverCaps, Role,
 };
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedSender;
+
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 
 use crate::config::Config;
 use crate::inputs::{InputConfig, Route};
@@ -57,24 +61,65 @@ pub fn receiver(input: &InputConfig) -> Receiver {
 }
 
 /// The control side for the IS-05 loop check (D1), set once it exists.
-pub type LoopCheck =
-    std::sync::Arc<std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<crate::control::Control>>>>;
+pub type LoopCheck = Arc<std::sync::OnceLock<Arc<Mutex<crate::control::Control>>>>;
+
+/// The client of the last change sent to the NMOS port, for the log of a sender that is
+/// switched on or off: the activation itself does not say who sent it.
+#[derive(Clone, Default)]
+pub struct LastClient(Arc<Mutex<Option<IpAddr>>>);
+
+impl LastClient {
+    fn get(&self) -> Option<IpAddr> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `router`, noting the client of every PATCH and POST.
+    pub fn watch(&self, router: axum::Router) -> axum::Router {
+        let last = self.0.clone();
+        router.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                use axum::extract::ConnectInfo;
+                use axum::http::Method;
+                let client = req.extensions().get::<ConnectInfo<crate::conns::Client>>();
+                if let (&Method::PATCH | &Method::POST, Some(c)) = (req.method(), client) {
+                    *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(c.0 .0.ip());
+                }
+                next.run(req)
+            },
+        ))
+    }
+}
 
 /// Build the node. Activations of receivers go to `routes`; the callback accepts
-/// at once and never waits for media (§3.1).
+/// at once and never waits for media (§3.1). A sender is switched on or off before
+/// the answer, so `/active` never shows a state that is not real.
 pub fn build(
     config: &Config,
     inputs: &[InputConfig],
     routes: UnboundedSender<RouteRequest>,
     connections_path: PathBuf,
     loop_check: LoopCheck,
+    clients: LastClient,
 ) -> Result<Node, mxl_nmos::Error> {
     let scan = config.scan_path.clone();
     let own = config.output_domain_dir.clone();
     let implementation = NodeImplementation::new(move |activation| {
         let routes = routes.clone();
         let loop_check = loop_check.clone();
+        let clients = clients.clone();
         Box::pin(async move {
+            if let (Role::Sender, Some(control)) = (activation.role, loop_check.get()) {
+                let client = match activation.cause {
+                    Cause::Immediate | Cause::Bulk => clients.get().map(|ip| ip.to_string()),
+                    _ => None,
+                };
+                let client = client.unwrap_or_else(|| format!("{:?}", activation.cause));
+                return control
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .switch_sender(&activation.key, activation.master_enable, &client)
+                    .map_err(mxl_nmos::Rejected);
+            }
             if activation.role == Role::Receiver {
                 if let Some(index) = input_index(&activation.key) {
                     // A route to an own output flow that carries this input would

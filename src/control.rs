@@ -81,8 +81,6 @@ pub struct Control {
     stall_window: Instant,
     pub inputs: Inputs,
     pub outputs: Outputs,
-    /// The node was registered at least once since the start (`/readyz`).
-    pub was_registered: bool,
     /// Every output existed at once since the start (`/readyz`): an output
     /// published later that fails does not take the readiness away.
     pub outputs_existed: bool,
@@ -193,7 +191,6 @@ impl Control {
             stall_window: Instant::now(),
             inputs,
             outputs,
-            was_registered: false,
             outputs_existed: false,
             meters: Meters::default(),
             loudness: LoudnessMeters::default(),
@@ -729,7 +726,6 @@ impl Control {
         self.log_stalls();
         self.inputs.tick(&mut self.engine);
         self.history.tick(&self.mix);
-        self.was_registered |= self.node.is_registered();
         self.outputs_existed = self.outputs_existed
             || self
                 .specs(&self.mix)
@@ -898,9 +894,13 @@ impl Control {
     }
 
     /// The NMOS label clashes of the current mix (status, log at load).
+    /// Also inputs with one label.
     pub fn current_label_clashes(&self) -> Vec<String> {
+        let inputs = self.inputs.configs();
+        let labels = inputs.iter().map(|i| i.label.as_str());
         label_clashes(&self.virtual_outputs, &self.mix)
             .into_iter()
+            .chain(input_label_clashes(labels))
             .collect()
     }
 
@@ -1554,6 +1554,41 @@ impl Control {
             .collect()
     }
 
+    /// An IS-05 activation of the sender `key` with this `master_enable`.
+    pub fn switch_sender(&mut self, key: &str, on: bool, client: &str) -> Result<(), String> {
+        let signal = key.strip_prefix("out-").unwrap_or(key);
+        if self
+            .outputs
+            .set_enabled(&mut self.engine, &self.node, signal, on)?
+        {
+            let event = if on {
+                "sender_enabled"
+            } else {
+                "sender_disabled"
+            };
+            let sender = self.node.resource_id(mxl_nmos::ResourceType::Sender, key);
+            tracing::info!(output = signal, %sender, client, "{event}");
+        }
+        Ok(())
+    }
+
+    /// Saved connections of senders on this mixer's own flows (their ids follow the
+    /// format and the seed); with `own` also switched on or off as they are now.
+    pub fn fit_senders(&self, saved: &mut [mxl_nmos::SavedConnection], own: bool) {
+        for s in saved {
+            if s.role != mxl_nmos::Role::Sender {
+                continue;
+            }
+            if let Some(now) = self.node.active(s.role, &s.key) {
+                s.active.mxl_domain_id = now.mxl_domain_id;
+                s.active.mxl_flow_id = now.mxl_flow_id;
+                if own {
+                    s.active.master_enable = now.master_enable;
+                }
+            }
+        }
+    }
+
     /// The published outputs with their latency.
     pub fn output_status(&self) -> Vec<crate::outputs::OutputStatus> {
         let mut status = self.outputs.status(&self.engine, &self.node);
@@ -1882,8 +1917,36 @@ fn label_clashes(
     clashes
 }
 
+/// Inputs (receivers) that have the label of one before them.
+fn input_label_clashes<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = HashMap::new();
+    labels
+        .enumerate()
+        .filter_map(|(i, label)| {
+            let other = *seen.entry(label.trim()).or_insert(i);
+            (other != i).then(|| {
+                format!(
+                    "NMOS label {:?} of input {} is already used by input {}",
+                    label.trim(),
+                    i + 1,
+                    other + 1
+                )
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inputs_with_one_label() {
+        let clashes = super::input_label_clashes(["Mic", "Input 2", "Mic "].into_iter());
+        assert_eq!(
+            clashes,
+            ["NMOS label \"Mic\" of input 3 is already used by input 1"]
+        );
+    }
+
     /// B5: the logic's set-input picks B only on a strip that has a B set.
     #[test]
     fn logic_input_set() {

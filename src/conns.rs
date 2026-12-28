@@ -176,6 +176,16 @@ impl axum::serve::Listener for Listener {
     }
 }
 
+/// The address of the client of a request (`ConnectInfo`).
+#[derive(Clone, Copy)]
+pub struct Client(pub SocketAddr);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Listener>> for Client {
+    fn connect_info(stream: axum::serve::IncomingStream<'_, Listener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
 /// An accepted connection, which keeps its phase in the listener's table.
 pub struct Conn {
     stream: TcpStream,

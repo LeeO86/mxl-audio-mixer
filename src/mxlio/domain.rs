@@ -54,6 +54,11 @@ fn read_existing(dir: &Path) -> Existing {
     )
 }
 
+/// The id of the domain in `dir`, when there is one.
+pub fn id_of(dir: &Path) -> Option<Uuid> {
+    read_def(dir).map(|d| d.id)
+}
+
 /// Every child of `scan_path` with a `domain_def.json`, plus `own`. A domain id
 /// seen twice keeps its first directory (sorted by path).
 pub fn scan(scan_path: &Path, own: &Path) -> Vec<Domain> {

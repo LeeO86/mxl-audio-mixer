@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
@@ -15,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::config::{Config, SETTINGS};
 use crate::control::Control;
-use crate::engine::BLOCK_BUCKETS_US;
+use crate::engine::{EngineCounters, BLOCK_BUCKETS_US};
 use crate::inputs::{ExtraDelay, InputConfig};
 use crate::mix::Mix;
 use crate::timing;
@@ -38,6 +39,41 @@ pub struct App {
     pub mediamtx: Arc<crate::preview::mediamtx::Child>,
     /// Remote-link peers (§13).
     pub link: Arc<tokio::sync::Mutex<crate::link::Peers>>,
+    pub livez: Arc<Heartbeat>,
+}
+
+/// How long the DSP thread may stand still before `/livez` fails.
+const DSP_STUCK: Duration = Duration::from_secs(10);
+
+/// Whether the DSP thread works off blocks, for `/livez`. Takes no lock of the
+/// control side: a slow control engine does not make the mixer look dead.
+pub struct Heartbeat {
+    counters: Arc<EngineCounters>,
+    /// The blocks last seen, and since when.
+    seen: Mutex<(u64, Instant)>,
+}
+
+impl Heartbeat {
+    pub fn new(counters: Arc<EngineCounters>) -> Self {
+        Self {
+            counters,
+            seen: Mutex::new((0, Instant::now())),
+        }
+    }
+
+    /// How long the DSP thread has not moved, when that is too long. Not while it
+    /// starts or stops.
+    fn stuck(&self, now: Instant) -> Option<Duration> {
+        let c = &self.counters;
+        let must_run = c.running.load(Ordering::Relaxed) && !c.stop.load(Ordering::Relaxed);
+        let blocks = c.blocks.load(Ordering::Relaxed);
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if !must_run || seen.0 != blocks {
+            *seen = (blocks, now);
+        }
+        let still = now.duration_since(seen.1);
+        (still >= DSP_STUCK).then_some(still)
+    }
 }
 
 impl App {
@@ -49,11 +85,12 @@ impl App {
     /// node was registered at least once since the start. A registry lost later
     /// only shows as `nmos_registered: false`.
     fn ready(&self) -> (bool, Value) {
-        let (engine, outputs, was_registered) = {
+        let (engine, outputs) = {
             let control = self.control();
             let running = control.engine.counters.running.load(Ordering::Relaxed);
-            (running, control.outputs_existed, control.was_registered)
+            (running, control.outputs_existed)
         };
+        let was_registered = self.node.was_registered();
         let required = self.node.registration_required();
         let reason = not_ready(engine, outputs, required, was_registered);
         (
@@ -93,7 +130,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/", get(ui))
         .route("/api/v1/events", get(crate::events::events))
-        .route("/livez", get(|| async { "ok\n" }))
+        .route("/livez", get(livez))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/api/v1/status", get(status))
@@ -160,6 +197,17 @@ async fn ui() -> Response {
 
 pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({"error": message.into()}))).into_response()
+}
+
+async fn livez(State(app): State<App>) -> Response {
+    match app.livez.stuck(Instant::now()) {
+        None => "ok\n".into_response(),
+        Some(still) => {
+            let why = format!("the DSP thread has not moved for {} s", still.as_secs());
+            tracing::error!("/livez: {why}");
+            (StatusCode::SERVICE_UNAVAILABLE, why + "\n").into_response()
+        }
+    }
 }
 
 async fn readyz(State(app): State<App>) -> Response {
@@ -374,6 +422,7 @@ async fn import(State(app): State<App>, body: axum::body::Bytes) -> Response {
         }
         app.control().flush_mix();
     }
+    app.control().fit_senders(&mut show.connections, false);
     let failed = app.node.restore(show.connections).await;
     Json(json!({
         "imported": true,
@@ -438,6 +487,13 @@ async fn patch_input(
     };
     match result {
         Ok(config) => {
+            if config.label != old {
+                let clash = format!("of input {} ", config.input);
+                let clashes = app.control().current_label_clashes();
+                for c in clashes.iter().filter(|c| c.contains(&clash)) {
+                    tracing::warn!("{c}: the designer cannot tell them apart; rename one");
+                }
+            }
             let _ = app.node.insert_receiver(crate::nmos::receiver(&config));
             // C2: strips of this input still named after its old alias take the new one.
             // (Not when it is cleared: the strips keep their names.)
@@ -718,6 +774,17 @@ async fn metrics(State(app): State<App>) -> Response {
             .map(|o| format!("{{output=\"{}\"}} {}", o.signal, o.write_delay_ms))
             .collect(),
     );
+    metric(
+        "sender_enabled",
+        "gauge",
+        "Per output (its sender): 0 while it is switched off by IS-05 (master_enable false) and writes no flow.",
+        control
+            .outputs
+            .status(&control.engine, &app.node)
+            .iter()
+            .map(|o| format!("{{sender=\"{}\"}} {}", o.signal, u8::from(o.nmos_enabled)))
+            .collect(),
+    );
     // −∞ is not exported: a series without a value is absent.
     let finite = |db: crate::mix::model::Db| db.0.is_finite().then_some(db.0);
     let loudness = control.loudness.values(&control.mix.settings);
@@ -919,7 +986,29 @@ async fn metrics(State(app): State<App>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::not_ready;
+    use super::*;
+
+    #[test]
+    fn livez_fails_only_when_the_dsp_thread_stands_still() {
+        let counters = Arc::new(EngineCounters::new(1));
+        let h = Heartbeat::new(counters.clone());
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        assert_eq!(h.stuck(at(60)), None, "not started yet");
+        counters.running.store(true, Ordering::Relaxed);
+        counters.blocks.store(5, Ordering::Relaxed);
+        assert_eq!(
+            h.stuck(at(100)),
+            None,
+            "moved since the last probe, long ago"
+        );
+        assert_eq!(h.stuck(at(109)), None);
+        assert_eq!(h.stuck(at(110)), Some(Duration::from_secs(10)));
+        counters.blocks.store(6, Ordering::Relaxed);
+        assert_eq!(h.stuck(at(111)), None, "it moves again");
+        counters.stop.store(true, Ordering::Relaxed);
+        assert_eq!(h.stuck(at(200)), None, "stopping");
+    }
 
     #[test]
     fn ready_once_registered_and_with_outputs() {
