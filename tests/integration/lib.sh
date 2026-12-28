@@ -141,7 +141,8 @@ probe() {
     for e in "$@"; do args+=(--expect "$e"); done
     for attempt in 1 2 3; do
         before=$(glitches)
-        out=$("$PROBE_BIN" --domain "$OWN" --flow "$OUT_FLOW" --seconds "$secs" "${args[@]}")
+        # 60 ms behind: a late DSP thread sends its blocks up to 20 ms late.
+        out=$("$PROBE_BIN" --domain "$OWN" --flow "$OUT_FLOW" --seconds "$secs" --behind-ms 60 "${args[@]}")
         echo "$out" >>"$IT_OUT/$(basename "$0" .sh)-probe.log"
         if python3 - "$out" <<'EOF'; then
 import json, sys

@@ -71,8 +71,14 @@ pub const MAX_WEBHOOKS: usize = 8;
 /// A momentary talk not repeated within this long ends (a client that went away).
 pub const MOMENTARY_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Most log lines a minute about a late DSP thread.
+const STALL_LINES: u64 = 10;
+
 pub struct Control {
     pub engine: Engine,
+    /// Stalls since `stall_window` (see [`Control::log_stalls`]).
+    stall_lines: u64,
+    stall_window: Instant,
     pub inputs: Inputs,
     pub outputs: Outputs,
     pub meters: Meters,
@@ -178,6 +184,8 @@ impl Control {
             .collect();
         Self {
             engine,
+            stall_lines: 0,
+            stall_window: Instant::now(),
             inputs,
             outputs,
             meters: Meters::default(),
@@ -711,11 +719,42 @@ impl Control {
     /// The 100 ms tick: free what the DSP thread returned, run the inputs.
     pub fn tick(&mut self) {
         self.engine.collect();
+        self.log_stalls();
         self.inputs.tick(&mut self.engine);
         self.history.tick(&self.mix);
         if self.mix_save.take_due(Instant::now()) {
             if let Err(e) = self.write_mix() {
                 tracing::error!("saving the mix: {e}");
+            }
+        }
+    }
+
+    /// The DSP thread's stalls into the log, at most [`STALL_LINES`] a minute.
+    fn log_stalls(&mut self) {
+        if self.stall_window.elapsed() >= Duration::from_secs(60) {
+            if self.stall_lines > STALL_LINES {
+                tracing::warn!(
+                    "DSP thread late: {} more in the last minute",
+                    self.stall_lines - STALL_LINES
+                );
+            }
+            self.stall_window = Instant::now();
+            self.stall_lines = 0;
+        }
+        while let Ok(s) = self.engine.stalls.pop() {
+            self.stall_lines += 1;
+            if self.stall_lines <= STALL_LINES {
+                tracing::warn!(
+                    wake_late_us = s.wake_late_ns / 1_000,
+                    block_us = s.block_ns / 1_000,
+                    cpu_us = s.usage.cpu_ns / 1_000,
+                    skipped_blocks = s.skipped,
+                    minor_faults = s.usage.minor_faults,
+                    major_faults = s.usage.major_faults,
+                    voluntary_switches = s.usage.voluntary_switches,
+                    involuntary_switches = s.usage.involuntary_switches,
+                    "DSP thread late"
+                );
             }
         }
     }

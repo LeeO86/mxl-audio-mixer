@@ -422,7 +422,15 @@ is then 0. The file capability makes glibc run the binary in secure mode:
 `ldconfig`, in `/usr/local/lib`).
 
 **Deadline misses** (`dsp_deadline_misses_total`, 1.6.0: one per block that went out
-as silence) come from the DSP thread waking late or working long. Read them with
+as silence) come from the DSP thread waking late or working long. A thread that is
+late by up to 20 ms works off the blocks it is behind: they leave late, but complete,
+and are no miss; only when it is further behind it skips them. A reader of an output
+therefore needs a margin for such a stall (the automatic input delay of this mixer
+takes one). An input with a fixed delay of about 78 ms or more can still have a short
+gap then: the older samples are out of its reach. When the thread is two blocks (4 ms)
+late or more, the log has a line `DSP thread late` (at most 10 a minute) with how late
+it woke, how long the block took and how much of that it was on the CPU: `block_us` far above `cpu_us` means that the thread was not
+running (preempted, or waiting in the kernel). Read the misses with
 `dsp_wake_late_seconds` (woke more than a block late: the scheduler did not run it,
 e.g. a busy SMT sibling, a kernel thread or an interrupt on its CPU) against
 `dsp_block_seconds` (worked longer than a block), and the DSP thread's
@@ -1296,7 +1304,7 @@ their answers at once.
 ## Metrics
 
 `dsp_block_seconds` (histogram), `dsp_deadline_misses_total` (blocks skipped, as
-silence; 1.6.0 counts each once, 1.5 counted a late wake and its skipped block, two per
+silence, when the DSP thread is more than 20 ms behind; 1.6.0 counts each once, 1.5 counted a late wake and its skipped block, two per
 stall), `dsp_wake_late_seconds` (histogram: how late the DSP thread woke after a
 block's deadline, the scheduler's part of a miss), `dsp_thread_page_faults_total{kind}`
 (`minor`, `major`) and `dsp_thread_context_switches_total{kind}` (`voluntary`,

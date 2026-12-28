@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Fixed: when the DSP thread was late by one block (2 ms) or more, the next blocks went out as silence on every output: a short hole with a click. Now it works off the blocks it is behind, up to 20 ms. They leave late but complete. Only a longer stall still skips blocks and counts them in `dsp_deadline_misses_total`, so this counter rises much less; stalls stay visible in `dsp_wake_late_seconds` and `dsp_block_seconds`.
+- New log line `DSP thread late` (at most 10 a minute) when the DSP thread was two blocks (4 ms) late or more, or skipped blocks: how late it woke, the time of the block, its CPU time, page faults and context switches. It shows whether the mixer worked too long or the thread was not running.
+- Grafana: a panel with the wake-ups more than 2 ms late, which the miss counter no longer shows.
+
 ## 1.7.3 (2026-12-03)
 
 - A late input block is concealed instead of dropped to a held value. Before, a block that was not there at its read (the source late, beyond the automatic delay) held the last sample and faded it out over 10 ms, and the audio after it came back with a step: a short dropout with a click. Now the gap plays the last block read back and forth (reversed from its end, then forwards, so it joins without a jump) while the same 10 ms fade-out runs, and the next block cross-fades from it over 1 ms. A single late 2 ms block is barely audible; a longer gap still fades out. The counters are unchanged (`input_late_samples_total`, `input_missing_samples_total` count the concealed samples). The automatic delay is unchanged.

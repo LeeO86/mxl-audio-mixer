@@ -43,6 +43,10 @@ pub const VAD_RING: usize = 1 << 22;
 pub const MAX_CHANNELS: usize = 64;
 /// Length of every fade in samples: the parameter ramp of §2 (10 ms).
 pub const FADE_SAMPLES: u32 = 480;
+/// How far behind the DSP thread works off the blocks it is late for (20 ms)
+/// instead of skipping them. Well below the half of an MXL ring a reader can go
+/// back (100 ms at the usual 200 ms history).
+pub const CATCH_UP_SAMPLES: u64 = 960;
 /// Output slots of the DSP thread.
 pub const MAX_OUTPUTS: usize = crate::mix::model::MAX_OUTPUTS;
 
@@ -212,6 +216,19 @@ pub struct OutputCounters {
     pub write_delay_samples: AtomicU32,
 }
 
+/// The DSP thread woke two blocks late, worked for two blocks or skipped blocks.
+#[derive(Debug, Clone, Copy)]
+pub struct Stall {
+    /// How late it woke after the block's deadline.
+    pub wake_late_ns: u64,
+    /// Wall time of the block's work.
+    pub block_ns: u64,
+    /// Blocks skipped after it (they went out as silence).
+    pub skipped: u64,
+    /// What the thread used since the end of the block before.
+    pub usage: crate::timing::ThreadUsage,
+}
+
 /// Counters of the DSP thread.
 pub struct EngineCounters {
     pub blocks: AtomicU64,
@@ -300,6 +317,8 @@ pub struct Engine {
     /// The VAD taps: every block of a tapped signal, all its channels, as a
     /// record (`meter::write`: plan generation, tap slot, channels, length).
     pub vad: rtrb::Consumer<f32>,
+    /// The DSP thread's stalls, for the log (dropped while the ring is full).
+    pub stalls: rtrb::Consumer<Stall>,
     pub scheduling: Arc<std::sync::Mutex<String>>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// The meter thread (`meter`) and how it learns a new plan's meter bank.
@@ -335,6 +354,7 @@ impl Engine {
             lag_tx.push(tx);
             lags.push(rx);
         }
+        let (stalls_tx, stalls) = rtrb::RingBuffer::new(64);
         let scheduling = Arc::new(std::sync::Mutex::new(String::new()));
         let (analysis_tx, analysis) = rtrb::RingBuffer::new(ANALYSIS_RING);
         let (vad_tx, vad) = rtrb::RingBuffer::new(VAD_RING);
@@ -357,6 +377,7 @@ impl Engine {
                         meters: meter_tx,
                         analysis: analysis_tx,
                         vad: vad_tx,
+                        stalls: stalls_tx,
                     },
                     thread_scheduling,
                 )
@@ -368,6 +389,7 @@ impl Engine {
             lags,
             analysis,
             vad,
+            stalls,
             scheduling,
             thread: Some(thread),
             meter_banks,

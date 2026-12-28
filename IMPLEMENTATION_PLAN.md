@@ -2713,3 +2713,17 @@ menu beside its button, A1), `CheckModal.vue` (the tick dialogs, A6, A7, A10–A
 | D327 | The default auto gain after the fader is a per-strip flag `auto_after_fader`, set by `POST /api/v1/strips` (not by the API body, not by a load). The fader stage runs, then the auto node; the VAD and the automix's level still read before the fader (the fader stage's input), so a share does not follow the operator's fader (with the VAD after the fader the lab UI test's weight step stopped moving the shares). Not a `[fader, auto]` chain for new strips: a node added without a position goes to the chain's end, which would then be after the fader. | "New strips: automixer after the fader; old shows keep their order" without changing where new units land. A rollback drops the flag (the auto gain is before the fader again). |
 | D328 | The MIDI dot shows while Web MIDI is ready and at least one input port is `connected`; it is a button that opens the MIDI devices dialog. | The old toolbar button's green state (A13 removed the button). |
 
+## After 1.7.3: a late DSP thread
+
+`tests/integration/vouts.sh` failed now and then with 96 or 192 samples of silence on
+an output: each time the DSP thread was late on a busy host, and it skipped the blocks
+that had ended meanwhile (D39). Nothing forces that: their input samples are still in
+the rings. `vouts.sh` now stops the mixer 20 times for 8 ms during a probe; every sample
+must still be right.
+
+#### Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D329 | A DSP thread that is behind works off its blocks one after the other, up to 20 ms (`CATCH_UP_SAMPLES`); further behind it skips to the block in progress, as before (D39, D311). Blocks a block or more late give no arrival lag. | A skipped block is a click on every output, a late one is heard only by a reader without margin. 20 ms is far inside the part of the ring a reader can go back to (100 ms at 200 ms history), and longer than the stalls seen in operation. The head of a source has moved on past a late block, so it says nothing about the source's lag. An input with a fixed delay of about 78 ms or more above its lag can leave that part of the ring during a catch-up: its samples are then concealed. |
+| D330 | Each block that woke two blocks late, took two blocks or was followed by skipped ones sends a record (wake-up delay, block time, the thread's CPU time, page faults, context switches) through a ring to the control tick, which logs at most 10 a minute. | Wall time against CPU time tells a long block from a thread that was not running. One block late is common without real-time priority and would fill the log; the histograms count it. The DSP thread itself never logs. |

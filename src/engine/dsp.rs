@@ -10,12 +10,12 @@ use mxl::Error as MxlError;
 use super::plan::{InputSource, OutputSink};
 use super::talk::{TalkIn, MAX_TALK};
 use super::{
-    Command, EngineConfig, EngineCounters, OutputWriter, Plan, Returned, BLOCK_BUCKETS_US,
-    FADE_SAMPLES, MAX_CHANNELS, MAX_LOUDNESS, MAX_OUTPUTS, MAX_STREAMS,
+    Command, EngineConfig, EngineCounters, OutputWriter, Plan, Returned, Stall, BLOCK_BUCKETS_US,
+    CATCH_UP_SAMPLES, FADE_SAMPLES, MAX_CHANNELS, MAX_LOUDNESS, MAX_OUTPUTS, MAX_STREAMS,
 };
 use crate::dsp::loudness::SegmentMeter;
 use crate::mxlio::SamplesReader;
-use crate::timing::{index_at, sleep_until_tai, tai_ns, time_of};
+use crate::timing::{index_at, sleep_until_tai, tai_ns, time_of, ThreadUsage};
 
 struct Input {
     reader: Option<Box<SamplesReader>>,
@@ -349,7 +349,7 @@ impl ArrivalTracker {
     }
 }
 
-/// The rings the DSP thread copies audio into for the control side.
+/// The rings from the DSP thread to the control side: copied audio and stalls.
 pub(super) struct Taps {
     /// Every metered block, as records (`meter`).
     pub meters: rtrb::Producer<f32>,
@@ -357,6 +357,8 @@ pub(super) struct Taps {
     pub analysis: rtrb::Producer<f32>,
     /// Every block of the VAD taps, as records (`meter::write`).
     pub vad: rtrb::Producer<f32>,
+    /// A record of every block that was a whole block late.
+    pub stalls: rtrb::Producer<Stall>,
 }
 
 const FADE_STEP: f32 = 1.0 / FADE_SAMPLES as f32;
@@ -386,6 +388,18 @@ fn record_wake_late(counters: &EngineCounters, ns: u64) {
     counters.wake_late_sum_ns.fetch_add(ns, Ordering::Relaxed);
 }
 
+/// The block after block `n`, when block `current` is the first that has not
+/// ended yet. The blocks a late thread is behind are worked off one after the
+/// other: their inputs are still in the rings, so they leave late instead of as
+/// silence. Further behind than `max` blocks, they are skipped.
+fn next_block(n: u64, current: u64, max: u64) -> u64 {
+    if current.saturating_sub(n + 1) > max {
+        current
+    } else {
+        n + 1
+    }
+}
+
 pub(super) fn run(
     config: EngineConfig,
     counters: Arc<EngineCounters>,
@@ -399,6 +413,7 @@ pub(super) fn run(
         mut meters,
         mut analysis,
         mut vad,
+        mut stalls,
     } = taps;
     let (notes, realtime) = crate::timing::set_up_dsp_thread(config.rt_priority, config.cpu);
     counters.realtime.store(realtime, Ordering::Relaxed);
@@ -429,7 +444,11 @@ pub(super) fn run(
     let mut stopping = false;
     // The fade-out takes FADE_SAMPLES; a few blocks more cover a full commit.
     let mut stop_blocks = (FADE_SAMPLES as usize / block + 2) as u32 * 4;
+    let catch_up_blocks = CATCH_UP_SAMPLES / b;
     let mut n = index_at(tai_ns()) / b + 1;
+    // Working off blocks that ended while the thread was late.
+    let mut behind = false;
+    let mut usage = ThreadUsage::now();
     counters.running.store(true, Ordering::SeqCst);
 
     loop {
@@ -453,10 +472,11 @@ pub(super) fn run(
         if woke < deadline {
             continue;
         }
-        // A wake more than a block late is no miss of its own: this block is
-        // still processed and written at its index; the block after it is
-        // skipped and counted below (D311: 1.5 counted both, two per stall).
-        record_wake_late(&counters, woke - deadline);
+        // One value per wake: the blocks worked off after a late one did not wait.
+        let wake_late = if behind { 0 } else { woke - deadline };
+        if !behind {
+            record_wake_late(&counters, wake_late);
+        }
 
         while let Ok(command) = commands.pop() {
             match command {
@@ -608,10 +628,13 @@ pub(super) fn run(
             let head = (start + b).saturating_sub(total);
             if let Ok(runtime) = reader.get_runtime_info() {
                 c.head_index.store(runtime.headIndex, Ordering::Relaxed);
-                let ring = &mut lags[i];
-                input.arrival.observe(runtime.headIndex, start + b, |lag| {
-                    let _ = ring.push(lag);
-                });
+                // Late, the head has moved on past the block: no arrival lag.
+                if woke - deadline < period_ns {
+                    let ring = &mut lags[i];
+                    input.arrival.observe(runtime.headIndex, start + b, |lag| {
+                        let _ = ring.push(lag);
+                    });
+                }
             }
             let channels = input.channels;
             let timeout = read_timeout(tai_ns(), woke + read_wait_ns);
@@ -781,14 +804,27 @@ pub(super) fn run(
         let done = tai_ns();
         record_block_time(&counters, done - woke, period_ns);
         counters.blocks.fetch_add(1, Ordering::Relaxed);
-        // After a miss, continue with the first block that has not ended yet; the
-        // skipped blocks count as missed (their outputs get silence, fill_gap).
-        let next = (n + 1).max(index_at(done) / b);
-        if next > n + 1 {
+        // Late: the blocks that ended meanwhile follow at once. Too far behind, they
+        // are skipped and count as missed (their outputs get silence, fill_gap).
+        let current = index_at(done) / b;
+        let next = next_block(n, current, catch_up_blocks);
+        let skipped = next - n - 1;
+        if skipped > 0 {
             counters
                 .deadline_misses
-                .fetch_add(next - n - 1, Ordering::Relaxed);
+                .fetch_add(skipped, Ordering::Relaxed);
         }
+        let last_usage = std::mem::replace(&mut usage, ThreadUsage::now());
+        // One block late is common without real-time priority: only the histograms count it.
+        if wake_late.max(done - woke) >= 2 * period_ns || skipped > 0 {
+            let _ = stalls.push(Stall {
+                wake_late_ns: wake_late,
+                block_ns: done - woke,
+                skipped,
+                usage: usage.since(&last_usage),
+            });
+        }
+        behind = next < current;
         n = next;
     }
     counters.running.store(false, Ordering::SeqCst);
@@ -998,7 +1034,7 @@ fn apply_fades(input: &mut Input, block: usize, c: &super::InputCounters, have_d
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_fades, note_missing, ArrivalTracker, Input};
+    use super::{apply_fades, next_block, note_missing, ArrivalTracker, Input};
     use crate::engine::InputCounters;
     use mxl::Error as MxlError;
     use std::sync::atomic::Ordering;
@@ -1011,6 +1047,17 @@ mod tests {
             c.late_samples.load(Ordering::Relaxed),
             c.overrun_samples.load(Ordering::Relaxed),
         )
+    }
+
+    #[test]
+    fn a_late_thread_works_off_the_blocks_it_is_behind() {
+        // On time: block 11 has not ended.
+        assert_eq!(next_block(10, 11, 10), 11);
+        // Blocks 11 to 13 ended meanwhile: 11 is next, not 14.
+        assert_eq!(next_block(10, 14, 10), 11);
+        assert_eq!(next_block(10, 21, 10), 11);
+        // Further behind: go on with the block in progress.
+        assert_eq!(next_block(10, 22, 10), 22);
     }
 
     /// A 1 kHz sine at 0.5 through `apply_fades` at full gain, block by block;
