@@ -1,8 +1,9 @@
 name: publish
 
 # G11: ghcr.io/leeo86/mxl-audio-mixer. On main: git-<sha7> and nightly-dev; on a
-# vX.Y.Z tag: X.Y.Z, X.Y and X, then the GitHub release with the CHANGELOG section,
-# the image digest and the deploy manifest. A release tag is never pushed twice.
+# vX.Y.Z tag: all tests of ci.yml, then the image X.Y.Z, then the GitHub release with
+# the CHANGELOG section, the image digest and the deploy manifest. A release tag is
+# never pushed twice, and there are no moving tags X.Y or X.
 on:
   push:
     branches: [main]
@@ -13,7 +14,16 @@ permissions:
   packages: write
 
 jobs:
+  tests:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   image:
+    # On main the tests are skipped here (they run as their own workflow).
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && !startsWith(github.ref, 'refs/tags/'))) }}
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -47,7 +57,7 @@ jobs:
               echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
               exit 1
             fi
-            echo "list=${image}:${ver},${image}:${ver%.*},${image}:${ver%%.*}" >> "$GITHUB_OUTPUT"
+            echo "list=${image}:${ver}" >> "$GITHUB_OUTPUT"
             echo "version=${ver}" >> "$GITHUB_OUTPUT"
           else
             echo "list=${image}:git-${sha7},${image}:nightly-dev" >> "$GITHUB_OUTPUT"
@@ -71,7 +81,8 @@ jobs:
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Named explicitly: with an own condition above, the default one would also look at skipped jobs.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' }}
     needs: image
     runs-on: ubuntu-24.04
     permissions:
