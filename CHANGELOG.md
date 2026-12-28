@@ -5,11 +5,19 @@
 Changes to know before the update:
 
 - **NMOS can switch an output off.** `master_enable: false` on a sender (IS-05) now stops the writing and removes that output's flow; `true` writes the same flow id again. Before, the mixer accepted it and wrote on. A controller that sends `false` on disconnect now silences the output for every reader. The state is kept over a restart. An output that is "off" in the state of 1.8.0 or older stays on after the update.
+- **Importing a show exported from 1.8.0 or older can switch outputs off**: an output that a controller had set to `false` was still written there, and the export says `false`. After the import look for "off by NMOS" in the header.
+- **After a downgrade delete `outputs.json`** in the state directory before the next update. 1.8.0 does not read it and writes every output, with the first flow id for every channel count. With the old file the next update switches the outputs off that were off before the downgrade, and gives an output whose channel count was changed in between another flow id.
+- **A sender only takes its own ids.** An activation with another `mxl_flow_id` or `mxl_domain_id`, or with `null`, is refused (500, the answer names the right ids) and changes nothing. Leaving the ids out, the own ids and `"auto"` work; `/constraints` of a sender names its ids. Before, IS-05 showed the wrong id from then on.
 - **A format with another channel count has another MXL flow id.** The receivers of that output must be connected again after such a change. With the first channel count the id is the one of before, so no id changes with the update.
 - **Exit code 78** when `MXL_OUTPUT_DOMAIN_ID` is set and the output directory already has another domain id. Nothing is written. Before, the mixer logged an error and used the other id.
-- **`STATE_DIR` works now** as a second name of `MIXER_STATE_DIR` (it was ignored). If both are set and differ, the start ends with 78.
+- **`STATE_DIR` works now** as a second name of `MIXER_STATE_DIR` (it was ignored). If both are set and name different directories, the start ends with 78; an empty value counts as not set.
 - **`/livez` is 503 when the DSP thread has not moved for 10 s**, with the thread's name in the body and the log. Inputs, peers and the registry never change it.
 - The image has no moving tags `X.Y` and `X` any more; use the full version.
+
+Fixed:
+
+- A format change keeps the sender: a scheduled activation is no longer lost, and the sender does not answer 404 for a moment.
+- The flow that a killed process left behind is removed at the start also when this start writes another one or none (only in the own domain, and never a flow another process writes).
 
 Added:
 
@@ -21,6 +29,8 @@ Added:
 Changed:
 
 - mxl-nmos 0.1.2.
+- The image label `org.opencontainers.image.licenses` names the licences of everything linked into the mixer, not only its own (MIT, unchanged). Ubuntu's base system has its own licences, see `THIRD_PARTY_LICENSES.md`.
+- The release job stops when the registry does not clearly say that the version is not there yet.
 - A version tag builds the image only after all tests of that commit passed.
 
 ## 1.8.0 (2026-12-28)
