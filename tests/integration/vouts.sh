@@ -114,8 +114,10 @@ EOF2
     ((attempt < 5 && lost != 0)) || fail "a late DSP thread: $bad bad samples or late reads on the output ($lost blocks skipped)"
 done
 grep -q 'DSP thread late' "$IT_OUT/vouts-mixer.log" || fail "no log line about the late DSP thread"
+longest=$(curl -fsS "$WEB/metrics" | sed -n 's/^mxl_audio_mixer_dsp_longest_stall_seconds //p')
+python3 -c "import sys; sys.exit(not 0.004 <= $longest < 5)" || fail "dsp_longest_stall_seconds is $longest after stops of 8 ms"
 api PATCH /api/v1/inputs/1 '{"extra_delay": "auto"}' >/dev/null
-pass "20 stops of 8 ms: no sample lost $behind ms behind (write delay $write_delay ms + 20), logged"
+pass "20 stops of 8 ms: no sample lost $behind ms behind (write delay $write_delay ms + 20), logged, longest stall $longest s"
 
 # The monitor's two feeds (C6), with a PFL pressed: clean stays the main bus,
 # speaker has the monitor's level and follows the solo.

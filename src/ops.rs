@@ -602,6 +602,15 @@ async fn metrics(State(app): State<App>) -> Response {
         "How late the DSP thread woke after a block's deadline (the scheduler's part of a miss).",
         lines,
     );
+    metric(
+        "dsp_longest_stall_seconds",
+        "gauge",
+        "Longest stall of the DSP thread in the last 60 s: the larger of its late wake-up and the time of one block. 0: none of two blocks or more.",
+        vec![format!(
+            " {}",
+            control.longest_stall.ns(std::time::Instant::now()) as f64 / 1e9
+        )],
+    );
     if let Some(t) = timing::thread_counters(c.dsp_tid.load(Ordering::Relaxed)) {
         metric(
             "dsp_thread_page_faults_total",
