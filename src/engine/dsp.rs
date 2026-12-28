@@ -815,7 +815,8 @@ pub(super) fn run(
                 .fetch_add(skipped, Ordering::Relaxed);
         }
         let last_usage = std::mem::replace(&mut usage, ThreadUsage::now());
-        if wake_late >= period_ns || done - woke >= period_ns {
+        // One block late is common without real-time priority: only the histograms count it.
+        if wake_late.max(done - woke) >= 2 * period_ns || skipped > 0 {
             let _ = stalls.push(Stall {
                 wake_late_ns: wake_late,
                 block_ns: done - woke,

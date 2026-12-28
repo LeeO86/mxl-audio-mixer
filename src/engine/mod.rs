@@ -216,7 +216,7 @@ pub struct OutputCounters {
     pub write_delay_samples: AtomicU32,
 }
 
-/// The DSP thread woke a whole block late or worked longer than a block.
+/// The DSP thread woke two blocks late, worked for two blocks or skipped blocks.
 #[derive(Debug, Clone, Copy)]
 pub struct Stall {
     /// How late it woke after the block's deadline.

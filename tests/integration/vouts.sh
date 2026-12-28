@@ -83,13 +83,16 @@ api PUT /api/v1/virtual-outputs/1 '{"source": {"monitor": "cr"}}' >/dev/null
 pass "PGM from the control-room monitor"
 
 # A late DSP thread (a busy or shared CPU) sends its blocks late, not as silence: the
-# mixer is stopped for 8 ms, 20 times during a probe that reads 100 ms behind. The
+# mixer is stopped for 8 ms, 20 times during a probe. The probe reads 25 ms behind the
+# offset the output needs anyway: a commit later than that is a failed read. The
 # input's fixed delay keeps a late tone writer out of it; a stop the machine made
 # longer than the 20 ms of catch-up shows as a miss: measure again.
 OUT_FLOW=$CLEAN
 api PUT /api/v1/virtual-outputs/2 '{"source": {"signal": "main"}}' >/dev/null
 api PATCH /api/v1/inputs/1 '{"extra_delay": 20}' >/dev/null
 sleep 0.5
+write_delay=$(curl -fsS "$WEB/metrics" | sed -n 's/^mxl_audio_mixer_output_write_delay_ms{output="vout:2"} //p')
+behind=$(python3 -c "print(round($write_delay + 25))")
 for attempt in 1 2 3 4 5; do
     before=$(glitches)
     python3 - "$MIXER_PID" <<'EOF2' &
@@ -102,17 +105,17 @@ for _ in range(20):
     time.sleep(0.1)
 EOF2
     stopper=$!
-    out=$("$PROBE_BIN" --domain "$OWN" --flow "$CLEAN" --seconds 3 --behind-ms 100 --expect 1:1:0.70710677)
+    out=$("$PROBE_BIN" --domain "$OWN" --flow "$CLEAN" --seconds 3 --behind-ms "$behind" --expect 1:1:0.70710677)
     wait "$stopper"
     echo "$out" >>"$IT_OUT/vouts-probe.log"
     lost=$(($(glitches) - before))
     bad=$(python3 -c "import json, sys; d = json.loads(sys.argv[1]); print(d['checks'][0]['bad_samples'] + d['failed_reads'])" "$out")
     [[ "$bad" == 0 ]] && break
-    ((attempt < 5 && lost != 0)) || fail "a late DSP thread: $bad bad samples on the output ($lost blocks skipped)"
+    ((attempt < 5 && lost != 0)) || fail "a late DSP thread: $bad bad samples or late reads on the output ($lost blocks skipped)"
 done
 grep -q 'DSP thread late' "$IT_OUT/vouts-mixer.log" || fail "no log line about the late DSP thread"
 api PATCH /api/v1/inputs/1 '{"extra_delay": "auto"}' >/dev/null
-pass "20 stops of 8 ms: no sample lost on the output, logged"
+pass "20 stops of 8 ms: no sample lost $behind ms behind (write delay $write_delay ms + 25), logged"
 
 # The monitor's two feeds (C6), with a PFL pressed: clean stays the main bus,
 # speaker has the monitor's level and follows the solo.
