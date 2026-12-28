@@ -1,22 +1,29 @@
 # Changelog
 
-## [Unreleased]
+## 1.8.0 (2026-12-28)
 
-- Fixed: when the DSP thread was late by one block (2 ms) or more, the next blocks went out as silence on every output: a short hole with a click. Now it works off the blocks it is behind, up to 20 ms. They leave late but complete. Only a longer stall still skips blocks and counts them in `dsp_deadline_misses_total`, so this counter rises much less; stalls stay visible in `dsp_wake_late_seconds` and `dsp_block_seconds`.
-- New log line `DSP thread late` (at most 10 a minute) when the DSP thread was two blocks (4 ms) late or more, or skipped blocks: how late it woke, the time of the block, its CPU time, page faults and context switches. It shows whether the mixer worked too long or the thread was not running.
-- Grafana: a panel with the wake-ups more than 2 ms late, which the miss counter no longer shows.
-- `/readyz` answers 503 with a `reason` until the output flows existed and, with a registry, the node was registered once. After that a lost registry no longer changes it: media goes on, so the function stays ready. The registration now is `nmos_registered` in the body and the new metric `mxl_audio_mixer_nmos_registered`.
-- New metric `mxl_audio_mixer_build_info{version,mxl_revision}`.
-- An output domain that already has another id is logged as an error (it was a warning); it is still kept.
-- `docs/contract-conformance.md`: how the mixer meets the media function contract. The README names the state files and the shared memory of the outputs.
-- Fixed: with two directories of the same domain id (an origin and its mirror) an input always read the first one, also when its flow was dead there. After 1 s without new samples it now looks every second (after 10 s every 2 s) for the directory in which the flow is written.
+Short stalls of the DSP thread are no longer heard, readiness no longer depends on the registry, and two instances may overlap for a moment. The show, the settings and the published outputs stay as they are.
+
+Changed:
+
+- **A late DSP thread works off its blocks, up to 20 ms.** Before, one block (2 ms) of delay made a short hole with a click on every output. The late blocks now leave late but complete. Only a longer stall still skips blocks and counts them in `dsp_deadline_misses_total`, so **this counter rises much less than before**. For an alert on stalls use `dsp_wake_late_seconds` and `dsp_block_seconds`.
+- **`/readyz` stays 200 when the NMOS registry is lost later.** It is 503 with a `reason` until the output flows existed and, with a registry, the node was registered once. For an alert use the new metric `mxl_audio_mixer_nmos_registered`; the body has `nmos_registered`.
+- `MXL_CLEANUP_ON_EXIT` keeps the output domain when another process still writes a flow in it (log `domain_cleanup_skipped`) or when another domain is inside, and reads the domain id again before it removes the directory. Before, the old instance of an update removed the output domain of the new one. A start that fails removes nothing. A domain that is gone is made again before the next output is published.
+- The web and the NMOS port hold at most 256 connections each, so idle connections no longer keep `/livez` from answering. At the limit the one that waits longest for a request is closed for a new one, and a new connection has 10 s for its first request. WebSockets and requests in work are not closed.
 - The `domain` of an input in the API is the directory that is read now. It differs from the routed one when the flow was found in another directory with the same domain id.
-- Fixed: about 1000 idle connections to the web or the NMOS port used up the file descriptors, and `/livez` did not answer until they closed. Each of the two ports now holds at most 256 connections: at the limit the one that waits longest for a request is closed for a new one, and a new connection has 10 s for its first request. WebSockets and requests in work are not closed.
-- Fixed: a second instance with the same settings (the old and the new one of an update overlap) removed the output domain of the running one when it stopped. The mixer now closes its own writers and then keeps the domain when another process still writes a flow in it (log line `domain_cleanup_skipped`). A start that fails removes nothing. A domain that is gone is made again before the next output is published.
-- `MXL_CLEANUP_ON_EXIT` reads the domain id again before it removes the directory, and keeps it when another domain is inside.
-- State files are synced to the disk before they replace the old ones: a power loss no longer can leave an empty file.
-- New test `tests/integration/replaced.sh`: a source flow that pauses, goes away or is replaced under the same flow id.
-- A tag now also makes the GitHub release, with this file's section, the image digest and the deploy manifest. A release tag that is already in the registry is refused, and so is a deploy manifest that names another version.
+- An output domain that already has another id is logged as an error (it was a warning); it is still kept.
+
+Fixed:
+
+- With two directories of the same domain id (an original and its mirror) an input always read the first one, also when its flow was dead there. After 1 s without new samples it now looks for the directory in which the flow is written.
+- State files are synced to the disk before they replace the old ones: a power loss can no longer leave an empty file.
+
+Added:
+
+- Log line `DSP thread late` (at most 10 a minute) when the DSP thread was two blocks (4 ms) late or more, or skipped blocks: how late it woke, the time of the block, its CPU time, page faults and context switches. It shows whether the mixer worked too long or the thread was not running.
+- Metric `mxl_audio_mixer_build_info{version,mxl_revision}`, and a Grafana panel with the wake-ups more than 2 ms late.
+- `docs/contract-conformance.md`: how the mixer meets the contract for MXL media functions. The README names the state files and the shared memory of the outputs.
+- A version tag now creates the GitHub release with these notes, the image digest and the deploy manifest.
 
 ## 1.7.3 (2026-12-03)
 
