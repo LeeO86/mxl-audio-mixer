@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 1.9.0 (2026-12-29)
+
 Changes to know before the update:
 
 - **NMOS can switch an output off.** `master_enable: false` on a sender (IS-05) now stops the writing and removes that output's flow; `true` writes the same flow id again. Before, the mixer accepted it and wrote on. A controller that sends `false` on disconnect now silences the output for every reader. The state is kept over a restart. An output that is "off" in the state of 1.8.0 or older stays on after the update.
