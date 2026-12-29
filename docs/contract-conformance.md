@@ -5,7 +5,7 @@ how this function meets them. Status: met, gap, not applicable. Evidence names t
 (`*.sh` in `tests/integration`), the file or the README section. "Checked on the image"
 is a check by hand on the 1.7.3 image, not a test in CI.
 
-138 met, 20 gaps, 20 not applicable. The PLT ids are duties of the platform.
+144 met, 14 gaps, 20 not applicable. The PLT ids are duties of the platform.
 
 | Id | Status | Evidence, or what is missing |
 | --- | --- | --- |
@@ -18,18 +18,18 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | CFG-3 | met | README "Settings"; `src/config.rs` |
 | CFG-4 | met | exit 78 with the setting's name: unit tests, CI image smoke test (`WEB_PORT=abc`) |
 | CFG-5 | gap | One table with name, default and meaning; it has no column for "needs a restart" (all of them do: they are read at the start) |
-| CFG-6 | met | `MIXER_STATE_DIR` is the older name of `STATE_DIR`; there is no library and no API token |
+| CFG-6 | met | `STATE_DIR` and the older `MIXER_STATE_DIR` both work, two different values end the start (unit test in `src/config.rs`); there is no library and no API token |
 | CFG-7 | met | `MIXER_LINK_TOKEN` is shown as `set`; webhook URLs are logged without credentials |
 | CFG-8 | met | Starts without a network. The built-in preview, NMOS and webhooks are the only connections it makes |
 | CFG-9 | met | Identity, addresses and ports are never read from the state directory |
 | MXL-1 | met | `inputs.sh`; the same domain id in two directories: `replaced.sh` |
 | MXL-2 | met | `lifecycle.sh` |
-| MXL-3 | met | Logged as an error, not overwritten and not removed: `lifecycle.sh` |
-| MXL-4 | gap | Writes only in `MXL_OUTPUT_DOMAIN_DIR`. If that directory has another domain id, it logs an error, writes there all the same and announces that id; it removes nothing there |
+| MXL-3 | met | Not overwritten and not removed; exit 78 with `MXL_OUTPUT_DOMAIN_ID` set, else logged as an error: `lifecycle.sh` |
+| MXL-4 | met | Writes only in `MXL_OUTPUT_DOMAIN_DIR`; with `MXL_OUTPUT_DOMAIN_ID` set and another id there it ends with 78 and writes nothing (`lifecycle.sh`). Without that setting it takes the id it finds, announces it and logs an error |
 | MXL-5 | met | `lifecycle.sh` (checksum before and after) |
 | MXL-6 | met | Runs in containers without a shared IPC namespace |
 | MXL-7 | met | `audio/float32`, 48 kHz |
-| MXL-8 | gap | A published output whose `format` is changed, and a virtual output with another format in `MIXER_OUTPUTS`, keep their flow id (and sender id) |
+| MXL-8 | met | Another channel count than the first one is another flow id, the sender id stays: `mix.sh`, `senders.sh` |
 | MXL-9 | met | `MXL_HISTORY_DURATION_NS`, 200 ms |
 | MXL-10 | met | README "Shared memory" |
 | MXL-11 | met | The hint is the commit size of the output, and a commit never has more samples: `src/mxlio/writer.rs`, `commit()` in `src/engine/dsp.rs` |
@@ -54,7 +54,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | NMOS-7 | met | Checked on the image: on node and device |
 | NMOS-8 | met | `<label>:Audio` |
 | NMOS-9 | met | README "The mix" (virtual outputs, published outputs, inputs) |
-| NMOS-10 | met | Labels that clash are refused, older ones listed in `label_clashes` |
+| NMOS-10 | met | Output labels that clash are refused (as before the contract), older ones and equal input labels are logged, listed in `label_clashes` and shown in the UI |
 | NMOS-11 | gap | Changes are sent at once; the UI does not warn that planned connections use the label |
 | NMOS-12 | met | `MIXER_INPUT_FLOWS`, `MIXER_OUTPUTS`. Published buses and strips come from the mix (documented) |
 | NMOS-13 | met | README "Settings" |
@@ -63,14 +63,14 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | NMOS-16 | met | `NMOS_HOST_ADDRESS`; checked on the image |
 | NMOS-17 | met | AMWA tests; `src/config.rs` |
 | NMOS-18 | met | `PREVIEW_WHEP_URL`, `PREVIEW_HLS_URL` |
-| NMOS-19 | met | `mix.sh`, `vouts.sh`; the id is the same after a format change (see MXL-8) |
+| NMOS-19 | met | `mix.sh`, `vouts.sh`; the sender id is the same after a format change |
 | NMOS-20 | met | AMWA IS-05-01; `inputs.sh` |
 | NMOS-21 | met | `replaced.sh` |
 | NMOS-22 | met | AMWA IS-05-02 |
 | NMOS-23 | gap | A flow that is not there yet is accepted (`inputs.sh`). A domain that is not there yet is refused, with the reason |
 | NMOS-24 | met | `lifecycle.sh`; `connections.json` is written on every change |
 | NMOS-25 | met | The routing tab changes only the mixer's own receivers |
-| NMOS-26 | gap | `master_enable: false` on a sender is accepted and shown, but the output is written on (documented) |
+| NMOS-26 | met | `senders.sh`; other ids than the sender's own are refused with 400, `null` is taken |
 | NMOS-27 | met | An activation never waits for media |
 | NET-1 | met | README "Ports and exit codes" |
 | NET-2 | met | All ports are settings; `link.sh` runs two mixers on one host |
@@ -80,7 +80,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | NET-6 | met | RTSP of the built-in MediaMTX on 127.0.0.1 |
 | NET-7 | gap | Works behind HTTPS with `PREVIEW_WHEP_URL`. Without it the UI plays from the page's host and `MEDIAMTX_WHEP_PORT` |
 | NET-8 | not applicable | No large uploads |
-| HLT-1 | gap | Always 200 while the web server answers; it does not check the DSP thread |
+| HLT-1 | met | 503 when the DSP thread has not moved for 10 s: unit test in `src/ops.rs` |
 | HLT-2 | met | `lifecycle.sh`; unit test in `src/ops.rs` |
 | HLT-3 | met | No input or peer is part of it (`src/ops.rs`) |
 | HLT-4 | met | Measured on the image with 16 inputs, 28 strips and two browsers: at most 3 ms. With 1200 idle connections on each HTTP port and 1024 file descriptors it answers too (`src/conns.rs`, unit tests) |
@@ -90,7 +90,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | SHD-2 | met | `lifecycle.sh`; unit test in `src/mxlio/domain.rs` |
 | SHD-3 | met | The built-in MediaMTX is stopped with the mixer |
 | SHD-4 | met | Checked on the image: 9.8 s with a registry that does not answer (timeout 10 s), 1.2 s with one that is gone |
-| SHD-5 | met | Checked on the image: SIGKILL, then a start. A virtual output whose format changed at the same time is a gap (see MXL-8) |
+| SHD-5 | met | Checked on the image: SIGKILL, then a start. |
 | SHD-6 | met | `strategy: Recreate` in `deploy/k8s/deployment.yaml` |
 | STA-1 | met | `MIXER_STATE_DIR` |
 | STA-2 | gap | No library, no recordings. Two generated files are in the state directory: `mediamtx.yml` and `input-delays.json` (README "State files") |
@@ -178,12 +178,12 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | CLS-4 | not applicable | A production function |
 | CLS-5 | not applicable | A production function |
 | CLS-6 | not applicable | A production function |
-| REL-1 | gap | The version tag is refused if it exists; `X.Y` and `X` are moved with every release |
+| REL-1 | met | The version tag is refused if it exists; no moving tags beside it (`publish.yml`) |
 | REL-2 | met | `CHANGELOG.md` |
 | REL-3 | met | `publish.yml`; checked on the image |
-| REL-4 | gap | Built by CI from the tag, but the workflow does not check that the tests passed |
+| REL-4 | met | `publish.yml` builds a tag only after all jobs of `ci.yml` passed on it |
 | REL-5 | met | `lifecycle.sh` |
-| REL-6 | met | This repository |
+| REL-6 | met | This repository; `THIRD_PARTY_LICENSES.md`; the image label names the linked licences |
 | REL-7 | met | Addresses are documentation addresses |
 | REL-8 | met | `docs/release-notes` |
 | REL-9 | met | "Upgrade and rollback" in the release notes |

@@ -145,19 +145,20 @@ const confirm = (i) => act(() => api.post(`/api/v1/inputs/${i.input}/delay/confi
     <h3>Outputs (senders)</h3>
     <table>
       <thead>
-        <tr><th>Signal</th><th>Format</th><th>Sender</th><th>MXL flow</th><th class="num">Commit samples</th><th class="num">Commits</th><th class="num">Errors</th></tr>
+        <tr><th>Signal</th><th>Format</th><th>State</th><th>Sender</th><th>MXL flow</th><th class="num">Commit samples</th><th class="num">Commits</th><th class="num">Errors</th></tr>
       </thead>
       <tbody>
         <tr v-for="o in outputs" :key="o.signal">
           <td><strong>{{ o.name || signalOf(o.signal)?.name || o.signal }}</strong> <span class="muted small">{{ o.signal }}</span></td>
           <td>{{ o.format }}</td>
+          <td><Pill v-if="o.nmos_enabled === false" text="off by NMOS" kind="warn" title="master_enable is false (IS-05): no flow is written" /><Pill v-else text="on" kind="ok" /></td>
           <td><code :title="o.nmos_sender_id">{{ shortId(o.nmos_sender_id) }}</code></td>
           <td><code :title="o.mxl_flow_id">{{ shortId(o.mxl_flow_id) }}</code></td>
           <td class="num">{{ o.commit_samples }}</td>
           <td class="num">{{ o.commits }}</td>
           <td class="num">{{ o.errors }}</td>
         </tr>
-        <tr v-if="!outputs.length"><td colspan="7" class="empty">Nothing published: publish a strip or bus under Routing.</td></tr>
+        <tr v-if="!outputs.length"><td colspan="8" class="empty">Nothing published: publish a strip or bus under Routing.</td></tr>
       </tbody>
     </table>
   </div>

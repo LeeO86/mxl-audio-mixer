@@ -81,8 +81,6 @@ pub struct Control {
     stall_window: Instant,
     pub inputs: Inputs,
     pub outputs: Outputs,
-    /// The node was registered at least once since the start (`/readyz`).
-    pub was_registered: bool,
     /// Every output existed at once since the start (`/readyz`): an output
     /// published later that fails does not take the readiness away.
     pub outputs_existed: bool,
@@ -193,7 +191,6 @@ impl Control {
             stall_window: Instant::now(),
             inputs,
             outputs,
-            was_registered: false,
             outputs_existed: false,
             meters: Meters::default(),
             loudness: LoudnessMeters::default(),
@@ -729,7 +726,6 @@ impl Control {
         self.log_stalls();
         self.inputs.tick(&mut self.engine);
         self.history.tick(&self.mix);
-        self.was_registered |= self.node.is_registered();
         self.outputs_existed = self.outputs_existed
             || self
                 .specs(&self.mix)
@@ -898,9 +894,13 @@ impl Control {
     }
 
     /// The NMOS label clashes of the current mix (status, log at load).
+    /// Also inputs with one label.
     pub fn current_label_clashes(&self) -> Vec<String> {
+        let inputs = self.inputs.configs();
+        let labels = inputs.iter().map(|i| i.label.as_str());
         label_clashes(&self.virtual_outputs, &self.mix)
             .into_iter()
+            .chain(input_label_clashes(labels))
             .collect()
     }
 
@@ -1554,6 +1554,122 @@ impl Control {
             .collect()
     }
 
+    /// An IS-05 activation of a sender: switch its output on or off. The ids of a
+    /// sender are the mixer's own; one with others is refused.
+    pub fn activate_sender(
+        &mut self,
+        a: &mxl_nmos::Activation,
+        client: &str,
+    ) -> Result<(), String> {
+        use mxl_nmos::{Param, Role};
+        let signal = a.key.strip_prefix("out-").unwrap_or(&a.key);
+        let (domain, flow) = self
+            .outputs
+            .ids(signal)
+            .ok_or_else(|| format!("output {signal} is not published"))?;
+        // What the client staged. A format change after the request was read has put the
+        // new ids there: then the request is fine, and `correct_senders` follows.
+        let mut staged = self.node.staged(Role::Sender, &a.key).unwrap_or_default();
+        // `null` stands for the own id, as "auto" does (BCP-007-03).
+        let fits = |p: Param, own: uuid::Uuid| p.id().is_none_or(|id| id == own);
+        let own = (a.mxl_domain_id, a.mxl_flow_id) == (Some(domain), Some(flow))
+            || fits(staged.mxl_domain_id, domain) && fits(staged.mxl_flow_id, flow);
+        if own {
+            staged.master_enable = a.master_enable;
+        } else {
+            staged.mxl_domain_id = Param::Id(domain);
+            staged.mxl_flow_id = Param::Id(flow);
+            // `nmos::own_ids` refuses such a request before; this one crossed a format
+            // change. It changes nothing.
+            if let Some(active) = self.node.active(Role::Sender, &a.key) {
+                staged.master_enable = active.master_enable;
+                staged.peer_id = active.peer_id;
+            }
+        }
+        self.node
+            .set_staged(Role::Sender, &a.key, staged)
+            .map_err(|e| e.to_string())?;
+        if !own {
+            return Err(format!(
+                "this sender writes the flow {flow} in the domain {domain}; leave the ids out, or send these or \"auto\""
+            ));
+        }
+        if self
+            .outputs
+            .set_enabled(&mut self.engine, &self.node, signal, a.master_enable)?
+        {
+            let event = if a.master_enable {
+                "sender_enabled"
+            } else {
+                "sender_disabled"
+            };
+            tracing::info!(output = signal, sender = %a.nmos_id, client, "{event}");
+        }
+        Ok(())
+    }
+
+    /// The domain and flow id of the sender with this NMOS id.
+    pub fn sender_ids(&self, id: uuid::Uuid) -> Option<(uuid::Uuid, uuid::Uuid)> {
+        let slots = self.outputs.slots();
+        let signal = slots.keys().find(|s| {
+            let key = crate::outputs::nmos_key(s);
+            self.node.resource_id(mxl_nmos::ResourceType::Sender, &key) == id
+        })?;
+        self.outputs.ids(signal)
+    }
+
+    /// Put the real ids and state into `/active` (and the staged ids) of senders that
+    /// were activated with `null`, or whose format changed meanwhile. Call it after activations.
+    pub fn correct_senders(&self) -> Vec<mxl_nmos::SavedConnection> {
+        use mxl_nmos::{Param, Role};
+        for signal in self.outputs.slots().keys() {
+            let key = crate::outputs::nmos_key(signal);
+            let (Some((domain, flow)), Some(active), Some(mut staged)) = (
+                self.outputs.ids(signal),
+                self.node.active(Role::Sender, &key),
+                self.node.staged(Role::Sender, &key),
+            ) else {
+                continue;
+            };
+            if (active.mxl_domain_id, active.mxl_flow_id) == (Some(domain), Some(flow)) {
+                continue;
+            }
+            if staged.mxl_flow_id == Param::from(active.mxl_flow_id) {
+                staged.mxl_domain_id = Param::Id(domain);
+                staged.mxl_flow_id = Param::Id(flow);
+                let _ = self.node.set_staged(Role::Sender, &key, staged);
+            }
+            let _ = self.node.set_active(
+                Role::Sender,
+                &key,
+                mxl_nmos::ActiveConnection {
+                    master_enable: self.outputs.is_enabled(signal),
+                    mxl_domain_id: Some(domain),
+                    mxl_flow_id: Some(flow),
+                    ..active
+                },
+            );
+        }
+        self.node.connections()
+    }
+
+    /// Saved connections of senders on this mixer's own flows (their ids follow the
+    /// format and the seed); with `own` also switched on or off as they are now.
+    pub fn fit_senders(&self, saved: &mut [mxl_nmos::SavedConnection], own: bool) {
+        for s in saved {
+            if s.role != mxl_nmos::Role::Sender {
+                continue;
+            }
+            if let Some(now) = self.node.active(s.role, &s.key) {
+                s.active.mxl_domain_id = now.mxl_domain_id;
+                s.active.mxl_flow_id = now.mxl_flow_id;
+                if own {
+                    s.active.master_enable = now.master_enable;
+                }
+            }
+        }
+    }
+
     /// The published outputs with their latency.
     pub fn output_status(&self) -> Vec<crate::outputs::OutputStatus> {
         let mut status = self.outputs.status(&self.engine, &self.node);
@@ -1882,8 +1998,36 @@ fn label_clashes(
     clashes
 }
 
+/// Inputs (receivers) that have the label of one before them.
+fn input_label_clashes<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut seen = HashMap::new();
+    labels
+        .enumerate()
+        .filter_map(|(i, label)| {
+            let other = *seen.entry(label.trim()).or_insert(i);
+            (other != i).then(|| {
+                format!(
+                    "NMOS label {:?} of input {} is already used by input {}",
+                    label.trim(),
+                    i + 1,
+                    other + 1
+                )
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inputs_with_one_label() {
+        let clashes = super::input_label_clashes(["Mic", "Input 2", "Mic "].into_iter());
+        assert_eq!(
+            clashes,
+            ["NMOS label \"Mic\" of input 3 is already used by input 1"]
+        );
+    }
+
     /// B5: the logic's set-input picks B only on a strip that has a B set.
     #[test]
     fn logic_input_set() {

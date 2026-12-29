@@ -260,7 +260,7 @@ pub struct EngineCounters {
 }
 
 impl EngineCounters {
-    fn new(inputs: usize) -> Self {
+    pub fn new(inputs: usize) -> Self {
         Self {
             blocks: AtomicU64::new(0),
             deadline_misses: AtomicU64::new(0),

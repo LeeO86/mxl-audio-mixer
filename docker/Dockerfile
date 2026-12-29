@@ -6,7 +6,9 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         build-essential cmake ninja-build git curl ca-certificates zip unzip tar pkg-config uuid-dev python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/build-mxl.sh /usr/local/bin/build-mxl.sh
+COPY docker/licenses.sh /usr/local/bin/licenses.sh
 RUN VCPKG_ROOT=/opt/vcpkg MXL_BUILD_DIR=/tmp/mxl /usr/local/bin/build-mxl.sh /opt/mxl \
+    && licenses.sh mxl /licenses \
     && rm -rf /tmp/mxl /opt/vcpkg/buildtrees /opt/vcpkg/downloads
 
 # MediaMTX (MIT) for the built-in preview server (Appendix B.1), the release tarball by checksum.
@@ -29,7 +31,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/index.html web/vite.config.js ./
 COPY web/src ./src
-RUN npm run build
+COPY docker/licenses.sh /usr/local/bin/licenses.sh
+RUN npm run build && licenses.sh web /licenses
 
 FROM ubuntu:24.04 AS build
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -47,6 +50,8 @@ RUN cargo build --release --locked --bins \
         target/release/mxl-mixer-probe /usr/local/bin/ \
     && install -D -m 0644 "$(ls -d /opt/cargo/registry/src/*/opusic-sys-*/opus | head -1)/COPYING" \
         /usr/local/share/doc/libopus/COPYING
+COPY docker/licenses.sh /usr/local/bin/licenses.sh
+RUN licenses.sh rust /licenses
 
 FROM ubuntu:24.04 AS runtime
 ARG MXL_REF=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
@@ -67,6 +72,14 @@ COPY assets/onnxruntime.LICENSE /usr/share/doc/onnxruntime/LICENSE
 COPY assets/onnxruntime.ThirdPartyNotices.txt /usr/share/doc/onnxruntime/ThirdPartyNotices.txt
 COPY assets/silero_vad.LICENSE /usr/share/doc/silero-vad/LICENSE
 COPY src/auto/comis/LICENSE /usr/share/doc/com-is-assist/LICENSE
+# The list of all of it, with the texts beside it (THIRD_PARTY_LICENSES.md).
+COPY LICENSE /usr/share/doc/mxl-audio-mixer/LICENSE
+COPY --from=mxl /licenses /usr/share/doc/mxl-audio-mixer/
+COPY --from=web /licenses /usr/share/doc/mxl-audio-mixer/
+COPY --from=build /licenses /usr/share/doc/mxl-audio-mixer/
+ARG MEDIAMTX_VERSION=v1.20.1
+RUN --mount=type=bind,source=docker/licenses.sh,target=/tmp/licenses.sh \
+    /tmp/licenses.sh all /usr/share/doc/mxl-audio-mixer
 # CAP_SYS_NICE as a permitted file capability only (+p, not +ep): with SYS_NICE
 # granted (Kubernetes capabilities.add) the mixer raises it into its effective set
 # for SCHED_FIFO as uid 1000; without it the binary still starts (SCHED_OTHER).
@@ -79,7 +92,7 @@ USER 1000
 # Web/API, NMOS, the built-in MediaMTX's WHEP (TCP) and ICE (UDP).
 EXPOSE 8190 3342 8599 8199/udp
 LABEL org.opencontainers.image.source="https://github.com/LeeO86/mxl-audio-mixer" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="MIT AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0" \
       org.opencontainers.image.version="${VERSION}" \
       io.dmf.mxl.revision="${MXL_REF}"
 ENTRYPOINT ["/usr/local/bin/mxl-audio-mixer"]

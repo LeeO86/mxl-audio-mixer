@@ -175,6 +175,22 @@ async fn run(mut config: Config) -> ExitCode {
     if let Err(e) = check_ports(&config) {
         return fail(EX_UNAVAILABLE, e);
     }
+    // Another domain's directory: write nothing there. An id that was not set gives way
+    // to the one that is there (below).
+    if config.output_domain_id_set() {
+        if let Some(id) = domain::id_of(&config.output_domain_dir) {
+            if id != config.output_domain_id {
+                return fail(
+                    EX_CONFIG,
+                    format!(
+                        "MXL_OUTPUT_DOMAIN_DIR {} belongs to the domain {id}, not to MXL_OUTPUT_DOMAIN_ID {}",
+                        config.output_domain_dir.display(),
+                        config.output_domain_id
+                    ),
+                );
+            }
+        }
+    }
     // A start that fails from here on leaves the domain: another instance with the
     // same settings may use it already.
     let foreign = match domain::ensure_output_domain(
@@ -228,12 +244,14 @@ async fn run(mut config: Config) -> ExitCode {
     let (route_tx, mut route_rx) = tokio::sync::mpsc::unbounded_channel::<RouteRequest>();
     // The control side, once it exists: IS-05 activations are checked against it (D1).
     let loop_check = Arc::new(std::sync::OnceLock::new());
+    let clients = nmos::LastClient::default();
     let node = match nmos::build(
         &config,
         &configs,
         route_tx,
         connections_path.clone(),
         loop_check.clone(),
+        clients.clone(),
     ) {
         Ok(node) => node,
         Err(e) => return fail(EX_CONFIG, format!("NMOS: {e}")),
@@ -245,6 +263,7 @@ async fn run(mut config: Config) -> ExitCode {
         &config.nmos_seed,
         &config.nmos_label,
         config.history_duration_ns,
+        &config.state_dir,
     ) {
         Ok(o) => o,
         Err(e) => return fail(EX_CONFIG, format!("MXL output domain: {e}")),
@@ -357,8 +376,14 @@ async fn run(mut config: Config) -> ExitCode {
     });
 
     // G9: the connections of the last run, re-applied through the callback.
-    let saved = state::load_connections(&connections_path);
+    let mut saved = state::load_connections(&connections_path);
     if !saved.is_empty() {
+        // `outputs.json` says whether a sender is on: before 1.9.0 one that was
+        // switched off still wrote its flow.
+        control
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .fit_senders(&mut saved, true);
         let failed = node.restore(saved).await;
         for (_, key, reason) in failed {
             tracing::warn!("saved connection of {key} not restored: {reason}");
@@ -418,7 +443,12 @@ async fn run(mut config: Config) -> ExitCode {
     let own_mediamtx = config.preview_publish_url.is_none();
     let config = Arc::new(config);
     let mediamtx = Arc::new(mxl_audio_mixer::preview::mediamtx::Child::default());
+    let livez = {
+        let c = control.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::new(ops::Heartbeat::new(c.engine.counters.clone()))
+    };
     let app = App {
+        livez,
         config: config.clone(),
         node: node.clone(),
         control: control.clone(),
@@ -446,7 +476,9 @@ async fn run(mut config: Config) -> ExitCode {
             .await
     });
     let mut nmos_stop = stop_rx.clone();
-    let nmos_router = node.router();
+    let nmos_router = clients
+        .watch(nmos::own_ids(node.router(), loop_check.clone()))
+        .into_make_service_with_connect_info::<conns::Client>();
     let nmos_task = tokio::spawn(async move {
         axum::serve(conns::Listener::new(nmos_listener), nmos_router)
             .with_graceful_shutdown(async move {

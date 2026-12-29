@@ -188,7 +188,7 @@ async function copyFlow(o) {
               <button v-for="f in ['clean', 'speaker']" :key="f" class="btn small" :class="(v.source.feed || 'clean') === f ? '' : 'secondary'" :aria-pressed="(v.source.feed || 'clean') === f" :title="f === 'clean' ? 'the monitor\'s source, before solo, talkback, checks and level' : 'exactly what its speakers get'" @click="setVoutFeed(v, f)">{{ f === "clean" ? "Clean" : "Speaker" }}</button>
             </span>
           </td>
-          <td><Pill :text="!v.running ? 'not running' : v.errors ? `${v.errors} errors` : v.source ? 'on' : 'silent'" :kind="!v.running || v.errors ? 'bad' : v.source ? 'ok' : 'neutral'" /></td>
+          <td><Pill :text="!v.running ? 'not running' : v.nmos_enabled === false ? 'off by NMOS' : v.errors ? `${v.errors} errors` : v.source ? 'on' : 'silent'" :kind="!v.running || v.errors ? 'bad' : v.nmos_enabled === false ? 'warn' : v.source ? 'ok' : 'neutral'" /></td>
           <td class="num">{{ v.commit_lag_ms == null ? "–" : v.commit_lag_ms.toFixed(3) }}</td>
           <td>
             <template v-if="v.mxl_flow_id">
@@ -217,7 +217,8 @@ async function copyFlow(o) {
           </td>
           <td>{{ outputOf(s.id)?.format || s.format }}</td>
           <td>
-            <Pill v-if="outputOf(s.id)" :text="outputOf(s.id).errors ? `${outputOf(s.id).errors} errors` : 'published'" :kind="outputOf(s.id).errors ? 'bad' : 'ok'" />
+            <Pill v-if="outputOf(s.id)?.nmos_enabled === false" text="off by NMOS" kind="warn" title="master_enable is false (IS-05): no flow is written" />
+            <Pill v-else-if="outputOf(s.id)" :text="outputOf(s.id).errors ? `${outputOf(s.id).errors} errors` : 'published'" :kind="outputOf(s.id).errors ? 'bad' : 'ok'" />
             <span v-else class="muted">–</span>
           </td>
           <td class="num">{{ outputOf(s.id) ? outputOf(s.id).latency_ms.toFixed(2) : "–" }}</td>

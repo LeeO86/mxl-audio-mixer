@@ -59,6 +59,7 @@ pub fn status(control: &crate::control::Control) -> Vec<Value> {
                 "nmos_sender_id": o.map(|o| o.nmos_sender_id),
                 "mxl_flow_id": o.map(|o| o.mxl_flow_id),
                 "running": o.is_some(),
+                "nmos_enabled": o.is_none_or(|o| o.nmos_enabled),
                 "errors": o.map_or(0, |o| o.errors),
                 "commit_lag_ms": o.map(|o| o.commit_lag_ms),
                 "write_delay_ms": o.map(|o| o.write_delay_ms),

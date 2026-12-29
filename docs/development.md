@@ -49,6 +49,12 @@ with `ci/amwa.sh` of `mxl-nmos`:
 MXL_DOMAIN_SCAN_PATH=/dev/shm/mxl-root ../mxl-nmos/ci/amwa.sh off spikes/m0/target/release/m0-spike
 ```
 
+## THIRD_PARTY_LICENSES.md
+
+`docker/licenses.sh` writes it during the image build. After a change of a dependency
+the image job of CI fails until the copy in the repository is replaced by its artifact
+`third-party-licenses`.
+
 ## Milestone 0 spike
 
 ```sh

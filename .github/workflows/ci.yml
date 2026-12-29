@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # publish.yml runs these tests for a version tag before it builds the image.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,7 +38,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
         working-directory: spikes/m0
-      - run: shellcheck -x tests/integration/*.sh tests/hw/*/run.sh tests/perf/*.sh scripts/build-mxl.sh scripts/demo.sh ci/amwa.sh
+      - run: shellcheck -x tests/integration/*.sh tests/hw/*/run.sh tests/perf/*.sh scripts/build-mxl.sh scripts/demo.sh ci/amwa.sh docker/licenses.sh
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -133,6 +135,11 @@ jobs:
           IT_OUT: ${{ runner.temp }}/it
       - name: tests/integration/overlap.sh (two instances with the same settings)
         run: tests/integration/overlap.sh
+        env:
+          LD_LIBRARY_PATH: /opt/mxl/lib
+          IT_OUT: ${{ runner.temp }}/it
+      - name: tests/integration/senders.sh (IS-05 master_enable of the outputs, flow ids)
+        run: tests/integration/senders.sh
         env:
           LD_LIBRARY_PATH: /opt/mxl/lib
           IT_OUT: ${{ runner.temp }}/it
@@ -284,3 +291,16 @@ jobs:
           docker stop -t 15 smoke
           [ "$(docker inspect -f '{{.State.ExitCode}}' smoke)" = 143 ]
           docker logs smoke 2>&1 | tail -5
+      - name: THIRD_PARTY_LICENSES.md out of the image
+        run: docker run --rm --entrypoint cat mxl-audio-mixer:ci /usr/share/doc/mxl-audio-mixer/THIRD_PARTY_LICENSES.md > image-licenses.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-licenses
+          path: image-licenses.md
+      - name: The copy in the repository names the same crates, models and npm packages
+        # The versions of libmxl's parts and of the Ubuntu packages move without a change here.
+        run: |
+          set -eu
+          fixed() { sed -n '/^## In the binaries/,/^## MediaMTX/p' "$1"; }
+          diff <(fixed THIRD_PARTY_LICENSES.md) <(fixed image-licenses.md) || {
+            echo "::error file=THIRD_PARTY_LICENSES.md::replace it with the artifact third-party-licenses of this run"; exit 1; }

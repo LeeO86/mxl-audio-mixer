@@ -54,6 +54,11 @@ fn read_existing(dir: &Path) -> Existing {
     )
 }
 
+/// The id of the domain in `dir`, when there is one.
+pub fn id_of(dir: &Path) -> Option<Uuid> {
+    read_def(dir).map(|d| d.id)
+}
+
 /// Every child of `scan_path` with a `domain_def.json`, plus `own`. A domain id
 /// seen twice keeps its first directory (sorted by path).
 pub fn scan(scan_path: &Path, own: &Path) -> Vec<Domain> {
@@ -246,6 +251,20 @@ pub fn has_active_writer(dir: &Path) -> bool {
     })
 }
 
+/// Remove a flow of the domain `id` in `dir` that nobody writes. `false`: it is not
+/// there, a process holds its lock, or the directory is another domain by now.
+pub fn remove_dead_flow(dir: &Path, id: Uuid, flow: Uuid) -> bool {
+    use std::os::fd::AsRawFd;
+    let path = dir.join(format!("{flow}.mxl-flow"));
+    let Ok(data) = std::fs::File::open(path.join("data")) else {
+        return false;
+    };
+    id_of(dir) == Some(id)
+        // SAFETY: plain system call on an open descriptor; closing it unlocks.
+        && unsafe { libc::flock(data.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0
+        && std::fs::remove_dir_all(&path).is_ok()
+}
+
 /// Remove the own output domain (G8 with `MXL_CLEANUP_ON_EXIT`). Refuses
 /// anything but a direct child of the scan path, a directory that has another
 /// domain id by now, and one with another domain inside.
@@ -411,6 +430,28 @@ mod tests {
         assert!(has_active_writer(root.path()));
         drop(data);
         assert!(!has_active_writer(root.path()));
+    }
+
+    #[test]
+    fn only_a_dead_flow_of_the_own_domain_is_removed() {
+        use std::os::fd::AsRawFd;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("mixer-1");
+        let (id, flow) = (Uuid::new_v4(), Uuid::new_v4());
+        ensure_output_domain(&dir, id, "Mixer", 1).unwrap();
+        assert!(!remove_dead_flow(&dir, id, flow));
+        let path = dir.join(format!("{flow}.mxl-flow"));
+        std::fs::create_dir(&path).unwrap();
+        let data = std::fs::File::create(path.join("data")).unwrap();
+        assert!(!remove_dead_flow(&dir, Uuid::new_v4(), flow));
+        // SAFETY: plain system call on an open descriptor.
+        assert_eq!(unsafe { libc::flock(data.as_raw_fd(), libc::LOCK_SH) }, 0);
+        assert!(
+            !remove_dead_flow(&dir, id, flow),
+            "another process writes it"
+        );
+        drop(data);
+        assert!(remove_dead_flow(&dir, id, flow) && !path.exists());
     }
 
     #[test]

@@ -160,12 +160,17 @@ pass "strip vox published as its direct out: mono, post-fader (−6 dB), before 
     fail "taps: $(curl -fsS "$WEB/api/v1/taps")"
 pass "taps: a strip has input and post-pan, a bus has neither"
 
+STEREO=$OUT_FLOW
 api PUT /api/v1/outputs/main '{"format": "mono"}' >/dev/null
+OUT_FLOW=$(json "$WEB/api/v1/outputs/main" "d['mxl_flow_id']")
+[[ "$OUT_FLOW" != "$STEREO" ]] || fail "the mono output has the flow id of the stereo one"
 wait_until 5 "mono output flow" python3 -c "import json; exit(0 if json.load(open('$OWN/$OUT_FLOW.mxl-flow/flow_def.json'))['channel_count'] == 1 else 1)"
 sleep 0.2
 probe 1 1:1:0.7079458
 api PUT /api/v1/outputs/main '{}' >/dev/null
-pass "published as mono: (L + R) × −3 dB sum"
+OUT_FLOW=$(json "$WEB/api/v1/outputs/main" "d['mxl_flow_id']")
+[[ "$OUT_FLOW" == "$STEREO" ]] || fail "stereo again, but another flow id"
+pass "published as mono: (L + R) × −3 dB sum, a flow id of its own; stereo has its old one"
 
 sleep 0.2
 peak=$(json "$WEB/api/v1/meters" "d['vox']['peak_dbfs'][0]")

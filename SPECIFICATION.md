@@ -293,7 +293,9 @@ rates other than 48 kHz, recording.
     - Test the chosen default with a mirrored output (§17).
 - **Stable MXL ids:** the output domain id and every output's MXL flow id derive from
   `NMOS_SEED` + the stable signal id, like the NMOS ids. Downstream readers then keep
-  receiving after a mixer restart or upgrade.
+  receiving after a mixer restart or upgrade. A format with another channel count than
+  the output's first one has its own flow id (1.9.0; the count is added to the name):
+  a reader keeps the channel count it opened a flow with. The sender id stays.
 - **Virtual outputs (C7, 1.5.0):** `MIXER_OUTPUT_FLOWS` fixed outputs (labels and
   formats and optional stable keys from `MIXER_OUTPUTS`, default stereo), symmetric to
   the receivers: each an MXL flow and an NMOS sender (key `out-vout:<key or slot>`) from
@@ -1072,7 +1074,7 @@ labels, real-time) in **Appendix B**. These appendices are the contract. In part
   exit 143 within `SHUTDOWN_TIMEOUT_S`;
 - G9 IS-05/BCP-007-03 incl. persistence of active connections across restarts;
 - G10 `GET /api/v1/config/export`, `POST /api/v1/config/import` (show file);
-- G11 image as uid 1000, tags `X.Y.Z`/`X.Y`/`X`, `git-<sha7>`, `nightly-dev`, label
+- G11 image as uid 1000, tags `X.Y.Z`, `git-<sha7>`, `nightly-dev`, label
   `io.dmf.mxl.revision`; G12 Kubernetes example on the pod network; G13 docs; G14 tests.
 
 ### 14.1 Further settings
@@ -1084,7 +1086,7 @@ README's Settings table is the complete list, with every default):
 | --- | --- | --- |
 | `HOST_ID` | the host name | Instance name; the default node label and the start of the default `NMOS_SEED`. |
 | `MIXER_CONFIG_FILE` | unset | JSON file with any of the settings (the environment wins, G1). |
-| `MIXER_STATE_DIR` | `/config` | Everything the mixer writes itself (show file, connections, history); must be writable, else exit 78. |
+| `MIXER_STATE_DIR` | `/config` | Everything the mixer writes itself (show file, connections, history); must be writable, else exit 78. Second name: `STATE_DIR`; both set and different: exit 78. |
 | `MIXER_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug`, `trace`. |
 | `MIXER_BLOCK_SAMPLES` | 96 | DSP block size at 48 kHz: 48, 96, 144 or 240 (§4.4). |
 | `MIXER_INPUT_STALL_S` | 2 | An input whose head index does not move this long is stalled and re-opened (§4.2). |
@@ -1131,6 +1133,7 @@ Also:
 - `input_reopens_total{input}`, `input_missing_samples_total{input}`,
   `input_overrun_samples_total{input}` (the ring had already overwritten the
   samples; `input_late_samples_total` is the source that had not written them);
+- `sender_enabled{sender}` (1.9.0: 0 while NMOS has switched the output off);
 - `output_commit_lag_ms{output}` (1.5.1: includes the output's offset from the block
   clock, §4.4);
 - `output_write_delay_ms{output}` (the read offset an output's readers need, §4.4);
@@ -1360,7 +1363,8 @@ and specifications show working examples.
 - If a port (TCP or UDP) cannot be bound, exit with code **75**.
 
 **G7 Health and metrics**
-- `/livez`: the process is alive. It never depends on the registry.
+- `/livez`: the process is alive; 503 when the DSP thread has not moved for 10 s
+  (1.9.0). It never depends on the registry, inputs or peers.
 - `/readyz`: 200 only when the function serves, its output flows existed and, with a
   registry configured, its node was registered at least once since the start (checked
   via the Query API or the registration response); 503 with the reason before. A
@@ -1383,7 +1387,11 @@ and specifications show working examples.
 - Senders report their active `mxl_domain_id` and `mxl_flow_id`.
 - Receivers accept a staged PATCH with `sender_id`, `master_enable` and
   `transport_params`, with `activate_immediate` (and scheduled activations, TAI).
-- `master_enable: false` stops reading cleanly.
+- `master_enable: false` stops reading cleanly. On a sender it stops the writing and
+  removes that flow only (1.9.0); `true` writes the same flow id again. The state is
+  kept over a restart, and IS-04, IS-05 and the disk agree. A sender takes only its own
+  domain and flow id (`auto` and `null` stand for them); others are refused with 400. A format change keeps the staged and
+  scheduled state.
 - SHOULD (here: MUST): the active connections survive a restart (kept in the state
   directory).
 
@@ -1397,7 +1405,8 @@ and specifications show working examples.
 - GitHub Actions builds, tests and pushes `ghcr.io/leeo86/mxl-audio-mixer` (a public
   package):
   - on `main`: `git-<sha7>` and `nightly-dev`;
-  - on a `vX.Y.Z` tag: `X.Y.Z`, `X.Y`, `X`.
+  - on a `vX.Y.Z` tag: `X.Y.Z`, after all tests of that commit passed (no moving
+    `X.Y` or `X` since 1.9.0).
 - The runtime image runs as uid 1000.
 - OCI labels: `org.opencontainers.image.source`, `.revision`, `.licenses`, **`.version`
   = the release version** (set it explicitly: otherwise the base image's label, e.g.

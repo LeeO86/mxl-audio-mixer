@@ -387,8 +387,8 @@ ORT_LIB_LOCATION=/opt/ort cargo build --release
 
 `ORT_LIB_LOCATION` is that directory (the one that contains `libonnxruntime.a`).
 
-The image is `ghcr.io/leeo86/mxl-audio-mixer` (uid 1000; tags `X.Y.Z`, `X.Y`, `X`,
-`git-<sha7>`, `nightly-dev`). `deploy/k8s/deployment.yaml` shows the platform
+The image is `ghcr.io/leeo86/mxl-audio-mixer` (uid 1000; tags `X.Y.Z`,
+`git-<sha7>`, `nightly-dev`; no moving `X.Y` or `X` since 1.9.0). `deploy/k8s/deployment.yaml` shows the platform
 conventions; `deploy/grafana/` has a dashboard. The development set-up is in
 [`docs/development.md`](docs/development.md).
 
@@ -405,8 +405,9 @@ flow in the own domain, written by the mixer and counted towards its container: 
 620 KiB), in proportion to `MXL_HISTORY_DURATION_NS`.
 
 **State files** in `MIXER_STATE_DIR`: `mix.json` (the mix), `inputs.json` (labels and
-delays of the inputs), `connections.json` (active IS-05 connections) and `history/`
-(the show history) are the operator state to save. `input-delays.json` (the last
+delays of the inputs), `connections.json` (active IS-05 connections), `outputs.json`
+(per output: switched off by NMOS or not, and the channel count its flow id belongs to)
+and `history/` (the show history) are the operator state to save. `input-delays.json` (the last
 automatic delays) and `mediamtx.yml` (made at the start) can be left out.
 
 **CPUs.** Guaranteed QoS (requests = limits) with an **even** number of whole CPUs
@@ -500,7 +501,7 @@ token.
 | `MXL_CLEANUP_ON_EXIT` | false | Remove the own output domain directory on SIGTERM (not one that has another domain id, a domain inside or a flow that another process writes). |
 | `SHUTDOWN_TIMEOUT_S` | 10 | Time for the SIGTERM sequence (1–120). |
 | `MIXER_CONFIG_FILE` | unset | JSON file with any of these settings (environment wins). |
-| `MIXER_STATE_DIR` | /config | Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. |
+| `MIXER_STATE_DIR` | /config | Directory of everything the mixer writes itself (show file, connections); must be writable, else exit 78. Second name: STATE_DIR (both set and different: exit 78). |
 | `MIXER_LOG_LEVEL` | info | Log level: error, warn, info, debug, trace. |
 | `MIXER_INPUT_FLOWS` | 16 | Number of MXL audio inputs (NMOS receivers), 1–256. Every distinct flow read takes an MXL instance, i.e. an inotify instance: `fs.inotify.max_user_instances` (often 128 per uid, shared with every MXL process of that uid) must leave room for them. |
 | `MIXER_OUTPUT_FLOWS` | length of MIXER_OUTPUTS, else 0 | Number of virtual outputs, 0–64: fixed MXL flows and NMOS senders (`out-vout:1` …) the designer can wire; the operator picks what feeds each. 0: only the published outputs. Each takes one of the 128 output slots. |
@@ -741,8 +742,25 @@ an id gets `strip-<n>` or `bus-<n>`.
   `round_trip_ms`).
   `format` (default: the signal's) maps it to another layout; `commit_samples`
   (default `MIXER_OUTPUT_COMMIT_SAMPLES`) is a multiple of the block size. The MXL
-  flow id is UUIDv5 of `NMOS_SEED` and the signal id, so it survives restarts. At
-  most 128 outputs.
+  flow id is UUIDv5 of `NMOS_SEED` and the signal id, so it survives restarts. A
+  format with **another channel count than the output's first one has another flow
+  id** (UUIDv5 with the count added), because a reader keeps the channel count it
+  opened the flow with; connect the receivers of that output again. Back at the
+  first count the first id is back. The sender id never changes. At most 128 outputs.
+- **NMOS switches an output off and on** (published and virtual ones): an IS-05
+  activation with `master_enable: false` on its sender stops the writing and removes
+  its flow from the domain. The other outputs, the mix, the sender in the registry
+  and `/readyz` are not touched. `master_enable: true` writes the same flow id again,
+  within a second. IS-04 `subscription.active` and IS-05 say the same as the disk.
+  The state survives a restart (`outputs.json`); an output that is unpublished and
+  published again is on. The UI shows "off by NMOS" (header, Routing, NMOS), the
+  status `nmos_enabled: false`, the metrics `sender_enabled{sender}` 0, the log
+  `sender_disabled` / `sender_enabled` with the address of the last client that sent a
+  change to the NMOS port. The sender takes only its own domain and flow id (or `"auto"`,
+  `null` or none in the PATCH); others are refused with 400, and `/constraints` names
+  the right ones. Before 1.9.0 the
+  mixer accepted `false` and wrote on; an output "off" in the state of such a version
+  stays on after the update.
 - **Virtual output** (`MIXER_OUTPUT_FLOWS`, `MIXER_OUTPUTS`): a fixed output the
   designer wires, there from the start whatever the mix. Its id is its `key`, else
   its slot number: signal `vout:<id>`, an MXL flow in the own domain (id UUIDv5 of
@@ -766,10 +784,9 @@ an id gets `strip-<n>` or `bus-<n>`.
   (with `format`). Left out of the show while empty. Sources of outputs this host
   does not have are kept, silent. Restoring a show-history version from before
   the sources clears them. The flows are made again at every start (the writer
-  deletes them at a stop) with the configured format; after an unclean stop a
-  slot whose format changed fails until its old flow is gone (as a published
-  output). An IS-05 `master_enable: false` on their senders is accepted but
-  writes on, as for published outputs.
+  deletes them at a stop) with the configured format; another
+  channel count is another flow id, and `master_enable` switches them, as for
+  published outputs (above).
   For the designer, which routes by label: the node label is `NMOS_LABEL` as
   given; the Source, Flow and Sender label is the configured label as given.
   Labels are unique (compared trimmed, case-sensitive; also against the
@@ -779,7 +796,8 @@ an id gets `strip-<n>` or `bus-<n>`.
   name, monitors "Monitor <name>"), is refused (400), also by a rename. A
   clash an older saved mix already has does not block other changes: it is
   logged (WARN) at the start and listed in `label_clashes` of
-  `GET /api/v1/status` until one side is renamed.
+  `GET /api/v1/status` until one side is renamed. Two inputs with one label are
+  not refused, only logged, listed there and shown in the UI.
   Channels per format: mono 1, stereo 2, 3.0 3, 5.1 6, 7.1 8, 5.1.4 10,
   7.1.4 12. The list is fixed at the start (environment or
   `MIXER_CONFIG_FILE`, which is only read, never written); changing it needs a
@@ -1212,7 +1230,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | --- | --- |
 | 0 | stopped by Ctrl-C |
 | 75 | a port cannot be bound (TSL ports with `TSL_ENABLE=true`, the built-in MediaMTX's ports without `PREVIEW_PUBLISH_URL`), libmxl cannot be loaded, or the DSP thread cannot start. Every port is checked before the output domain is created, and a failed start removes a domain it created. |
-| 78 | invalid configuration: an invalid setting, `MXL_DOMAIN_SCAN_PATH` missing or not a directory, `MXL_OUTPUT_DOMAIN_DIR` not directly below it, `MIXER_STATE_DIR` not writable, an unreadable `domain_def.json` |
+| 78 | invalid configuration: an invalid setting, `MXL_DOMAIN_SCAN_PATH` missing or not a directory, `MXL_OUTPUT_DOMAIN_DIR` not directly below it, or (with `MXL_OUTPUT_DOMAIN_ID` set) a directory that already has another domain id: nothing is written then; `MIXER_STATE_DIR` not writable, an unreadable `domain_def.json` |
 | 143 | SIGTERM: media stopped, MXL released, node deregistered, own domain removed with `MXL_CLEANUP_ON_EXIT=true`, within `SHUTDOWN_TIMEOUT_S` |
 
 ## API
@@ -1222,7 +1240,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET /` | the web UI |
 | `GET /widgets`, `GET /widget/<id>` | operator-screen widgets (above) |
 | `GET /api/v1/events` (WebSocket) | live updates, below |
-| `GET /livez` | 200 while the process runs; never depends on the registry |
+| `GET /livez` | 200 while the process runs; 503 when the DSP thread has not moved for 10 s (a restart helps then; the body and the log name the thread). Never depends on inputs, peers or the registry, and is 200 during the start and the stop |
 | `GET /readyz` | 200 when the engine runs, the output flows existed and, with a registry, the node was registered (listed by the Query API) at least once since the start; before that 503 with a `reason`. A registry lost later does not change the code: `nmos_registered` is false then. JSON details incl. `timing_trusted` |
 | `GET /metrics` | Prometheus text, prefix `mxl_audio_mixer_` |
 | `GET /api/v1/status` | version, readiness, NMOS, MXL domain, DSP, every input, the mix's size, every output, `load_warnings` (what loading `mix.json` dropped, D279; usually empty) |
@@ -1297,7 +1315,7 @@ its `graph` or `macro`, `block`, `port`, `wire` and `message`.
 | `GET /api/v1/virtual-outputs`, `GET /api/v1/virtual-outputs/<n>` | `<n>`: the slot number or the key. The virtual outputs: `slot`, `id`, `key`, `signal`, `label`, `format`, `source`, `nmos_sender_id`, `mxl_flow_id`, `running`, `errors`, `commit_lag_ms`, `write_delay_ms` (also in `GET /api/v1/status`) |
 | `PUT /api/v1/virtual-outputs/<n>`, `DELETE …/<n>` | `{"source": <source> \| null}`: what feeds it (above); DELETE: silence. 404 for a slot above `MIXER_OUTPUT_FLOWS`, 400 for a source that does not exist |
 | `POST /api/v1/inputs/<n>/delay/confirm` | apply a proposed automatic delay |
-| `/x-nmos/…` on `NMOS_PORT` | IS-04 v1.3, IS-05 v1.2, BCP-007-03 ([mxl-nmos](https://github.com/LeeO86/mxl-nmos) v0.1.1) |
+| `/x-nmos/…` on `NMOS_PORT` | IS-04 v1.3, IS-05 v1.2, BCP-007-03 ([mxl-nmos](https://github.com/LeeO86/mxl-nmos) v0.1.2) |
 
 ### Live updates
 
@@ -1331,6 +1349,7 @@ the control engine did not get), `signals`,
 `nodes{type}` (steps of the running plan), `output_blocks_total`,
 `output_commit_lag_ms{output}` (virtual outputs as `vout:<n>`),
 `output_write_delay_ms{output}` (the read offset a reader of the output needs at least),
+`sender_enabled{sender}` (per output, `sender` is its signal: 0 while NMOS has switched it off),
 `virtual_output_routed{slot,output,label}` (`output`: key or slot; 1 with a source, 0 silent), `loudness_lufs{signal,window}` (window
 `momentary`, `short-term`, `integrated`), `true_peak_dbtp{signal}`,
 `build_info{version,mxl_revision}`, `timing_trusted`, `nmos_registered` (1 while the node is registered with the registry), `tally_packets_total`, `vad_active{signal}`, `preview_state{path}` (0 idle, 1
@@ -1342,7 +1361,8 @@ automatic delay covers), `input_delay_changes_total`, `input_late_events_total`
 (100 ms ticks with a late block after one without), `input_late_samples_total`
 (the source had not written the samples yet), `input_overrun_samples_total`
 (the ring had already overwritten them), `input_missing_samples_total`
-(both, and any other failed read), `input_reopens_total`; `logic_ticks_total`,
+(the samples an input should have delivered and did not: both, and any other failed
+read; they are concealed, then faded to silence; an input without a connection counts none), `input_reopens_total`; `logic_ticks_total`,
 `logic_actions_total{graph}`; with the remote link, `remote_link_up{peer}` and
 `remote_link_rtt_ms{peer}`; `process_cpu_seconds_total`,
 `process_resident_memory_bytes`. All prefixed `mxl_audio_mixer_`.
@@ -1356,7 +1376,10 @@ exit 143, deregistered, own domain removed; connections survive a restart),
 `tests/integration/inputs.sh` (§17: activation before the flow exists, stalled and
 re-created writers, a writer 30 ms late), `tests/integration/replaced.sh` (a source flow
 that pauses, goes away with or without its domain, or is replaced under the same id;
-an activation with unchanged parameters), `tests/integration/mix.sh` (the mix
+an activation with unchanged parameters), `tests/integration/senders.sh`
+(`master_enable` of the outputs: off, on, over a restart and a format change; flow
+ids per channel count; foreign ids refused; a scheduled off and constant switching
+over format changes; the flow of a killed process), `tests/integration/mix.sh` (the mix
 end to end: sample-exact output checks with `mxl-mixer-probe`, plan swaps that
 leave other paths untouched, meters, the NMOS sender, a restart with a downstream
 reader, unpublish, loop rejection, a subgroup as a label, a deleted bus's
@@ -1430,7 +1453,9 @@ the timestamps) and `mxl-mixer-probe` (a reader that checks a flow against the t
 
 ## Licence
 
-MIT ([`LICENSE`](LICENSE)). Dependencies: `mxl` / `mxl-sys` (Apache-2.0,
+MIT ([`LICENSE`](LICENSE)). Everything the image ships, with version, licence and
+source, is in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) (also in the image under
+`/usr/share/doc/mxl-audio-mixer`, with the texts); the Ubuntu base image has its own licences. Dependencies: `mxl` / `mxl-sys` (Apache-2.0,
 dmf-mxl), `mxl-nmos` (MIT OR Apache-2.0), libopus (BSD-3-Clause, linked statically
 through `opusic-sys`; its notice is in the image under `/usr/share/doc/libopus`),
 ONNX Runtime 1.31 (MIT, Microsoft, linked statically through `ort`, MIT OR
