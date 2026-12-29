@@ -1390,7 +1390,7 @@ and specifications show working examples.
 - `master_enable: false` stops reading cleanly. On a sender it stops the writing and
   removes that flow only (1.9.0); `true` writes the same flow id again. The state is
   kept over a restart, and IS-04, IS-05 and the disk agree. A sender takes only its own
-  domain and flow id or `auto`; others are refused. A format change keeps the staged and
+  domain and flow id (`auto` and `null` stand for them); others are refused with 400. A format change keeps the staged and
   scheduled state.
 - SHOULD (here: MUST): the active connections survive a restart (kept in the state
   directory).

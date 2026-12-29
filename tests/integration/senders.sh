@@ -143,7 +143,7 @@ agrees main true
 [[ ! -e "$OWN/$SURROUND.mxl-flow" ]] || fail "the 5.1 flow is still there"
 pass "stereo, 5.1, stereo: another flow id for 5.1, the first one again for stereo"
 
-# Only its own ids: a PATCH with others is refused and changes nothing.
+# Only its own ids (BCP-007-03): a PATCH with others is refused and changes nothing.
 patch() { # <signal> <body>: the HTTP code
     curl -s -o "$WORK/patch.json" -w '%{http_code}' -X PATCH -H 'content-type: application/json' \
         "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender "$1")/staged" -d "$2"
@@ -153,22 +153,47 @@ ids() { # <master_enable> <domain JSON> <flow JSON>
 }
 DOMAIN=$(domain_id "$OWN")
 [[ "$(json "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender main)/constraints" "(d[0]['mxl_domain_id']['enum'], d[0]['mxl_flow_id']['enum'])")" == "(['$DOMAIN'], ['$MAIN'])" ]] || fail "/constraints does not name only the own ids"
+staged() { curl -fsS "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender "$1")/staged"; }
+before=$(staged main)
 while read -r domain flow; do
-    code=$(patch main "$(ids true "$domain" "$flow")")
-    [[ "$code" == 500 ]] || fail "a sender with the ids $domain $flow: HTTP $code"
-    grep -q "$MAIN" "$WORK/patch.json" || fail "the answer does not name the right flow: $(cat "$WORK/patch.json")"
-    agrees main true
+    for mode in '{"mode": "activate_immediate"}' '{"mode": "activate_scheduled_relative", "requested_time": "1:0"}' none; do
+        body=$(ids false "$domain" "$flow" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+del d['activation']
+if sys.argv[1] != 'none':
+    d['activation'] = json.loads(sys.argv[1])
+print(json.dumps(d))" "$mode")
+        code=$(patch main "$body")
+        [[ "$code" == 400 ]] || fail "a sender with the ids $domain $flow, activation $mode: HTTP $code"
+        grep -q "$MAIN\|$DOMAIN" "$WORK/patch.json" || fail "the answer does not name the right id: $(cat "$WORK/patch.json")"
+        [[ "$(staged main)" == "$before" ]] || fail "a refused PATCH changed /staged: $(staged main)"
+        agrees main true
+    done
 done <<EOF2
 "$DOMAIN" "$SURROUND"
-"$DOMAIN" null
 "$(domain_id "$WORK/mxl/tones")" "$MAIN"
+"$(domain_id "$WORK/mxl/tones")" null
 EOF2
-code=$(patch main "$(ids false '"auto"' '"auto"')")
-[[ "$code" == 200 && ! -e "$OWN/$MAIN.mxl-flow" ]] || fail "off with auto: HTTP $code"
-code=$(patch main "$(ids true "\"${DOMAIN^^}\"" "\"${MAIN^^}\"")")
-[[ "$code" == 200 ]] || fail "on with the own ids in capitals: HTTP $code"
+# Bulk: only the entry with a foreign id is refused.
+codes=$(curl -fsS -X POST -H 'content-type: application/json' "$NMOS/x-nmos/connection/v1.2/bulk/senders" \
+    -d "[{\"id\": \"$(sender main)\", \"params\": $(ids false null "\"$SURROUND\"")}, {\"id\": \"$(sender aux)\", \"params\": $(ids true null null)}]" |
+    python3 -c "import json, sys; d = json.load(sys.stdin); print([r['code'] for r in d], '$MAIN' in d[0]['debug'])")
+[[ "$codes" == "[400, 200] True" ]] || fail "bulk with one foreign id: $codes"
+[[ "$(staged main)" == "$before" ]] || fail "a refused bulk entry changed /staged"
 agrees main true
-pass "other ids and null are refused with the right id in the answer; auto and the own ids are taken"
+agrees aux true
+for own in null '"auto"'; do
+    code=$(patch main "$(ids false "$own" "$own")")
+    [[ "$code" == 200 && ! -e "$OWN/$MAIN.mxl-flow" ]] || fail "off with $own: HTTP $code"
+    [[ "$(json "$NMOS/x-nmos/connection/v1.2/single/senders/$(sender main)/active" "(d['master_enable'], d['transport_params'][0]['mxl_flow_id'], d['transport_params'][0]['mxl_domain_id'])")" == "(False, '$MAIN', '$DOMAIN')" ]] || fail "off with $own: /active is wrong"
+    code=$(patch main "$(ids true "$own" "$own")")
+    [[ "$code" == 200 && -e "$OWN/$MAIN.mxl-flow" ]] || fail "on with $own: HTTP $code"
+done
+code=$(patch main "$(ids true "\"${DOMAIN^^}\"" "\"${MAIN^^}\"")")
+[[ "$code" == 200 ]] || fail "the own ids in capitals: HTTP $code"
+agrees main true
+pass "foreign ids: 400 with the right one, /staged and /active as before (at once, scheduled, only staged, bulk); null, auto and the own ids are taken"
 
 # A scheduled "off" is not lost when the format changes before its time.
 code=$(patch main '{"master_enable": false, "activation": {"mode": "activate_scheduled_relative", "requested_time": "2:0"}}')

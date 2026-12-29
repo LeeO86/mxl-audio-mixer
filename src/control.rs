@@ -1570,7 +1570,8 @@ impl Control {
         // What the client staged. A format change after the request was read has put the
         // new ids there: then the request is fine, and `correct_senders` follows.
         let mut staged = self.node.staged(Role::Sender, &a.key).unwrap_or_default();
-        let fits = |p: Param, own: uuid::Uuid| p == Param::Auto || p == Param::Id(own);
+        // `null` stands for the own id, as "auto" does (BCP-007-03).
+        let fits = |p: Param, own: uuid::Uuid| p.id().is_none_or(|id| id == own);
         let own = (a.mxl_domain_id, a.mxl_flow_id) == (Some(domain), Some(flow))
             || fits(staged.mxl_domain_id, domain) && fits(staged.mxl_flow_id, flow);
         if own {
@@ -1578,6 +1579,12 @@ impl Control {
         } else {
             staged.mxl_domain_id = Param::Id(domain);
             staged.mxl_flow_id = Param::Id(flow);
+            // `nmos::own_ids` refuses such a request before; this one crossed a format
+            // change. It changes nothing.
+            if let Some(active) = self.node.active(Role::Sender, &a.key) {
+                staged.master_enable = active.master_enable;
+                staged.peer_id = active.peer_id;
+            }
         }
         self.node
             .set_staged(Role::Sender, &a.key, staged)
@@ -1611,8 +1618,8 @@ impl Control {
         self.outputs.ids(signal)
     }
 
-    /// Put the real ids and state into `/active` (and the staged ids) of senders whose
-    /// format changed while an activation was under way. Call it after activations.
+    /// Put the real ids and state into `/active` (and the staged ids) of senders that
+    /// were activated with `null`, or whose format changed meanwhile. Call it after activations.
     pub fn correct_senders(&self) -> Vec<mxl_nmos::SavedConnection> {
         use mxl_nmos::{Param, Role};
         for signal in self.outputs.slots().keys() {

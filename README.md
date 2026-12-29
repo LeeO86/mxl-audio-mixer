@@ -757,7 +757,7 @@ an id gets `strip-<n>` or `bus-<n>`.
   status `nmos_enabled: false`, the metrics `sender_enabled{sender}` 0, the log
   `sender_disabled` / `sender_enabled` with the address of the last client that sent a
   change to the NMOS port. The sender takes only its own domain and flow id (or `"auto"`,
-  or none in the PATCH); others are refused with 500, and `/constraints` names
+  `null` or none in the PATCH); others are refused with 400, and `/constraints` names
   the right ones. Before 1.9.0 the
   mixer accepted `false` and wrote on; an output "off" in the state of such a version
   stays on after the update.
