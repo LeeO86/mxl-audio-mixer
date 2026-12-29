@@ -1112,7 +1112,7 @@ README's Settings table is the complete list, with every default):
 ## 15. Metrics (prefix `mxl_audio_mixer_`)
 
 `dsp_block_seconds` (histogram), `dsp_deadline_misses_total` (blocks skipped as
-silence because the DSP thread was more than 20 ms behind, each once; 1.5 also counted the late wake before them), `dsp_wake_late_seconds`
+silence because the DSP thread was more than 20 ms behind, each once; 1.5 also counted the late wake before them), `dsp_longest_stall_seconds` (the longest stall of two blocks or more in the last 60 s), `dsp_wake_late_seconds`
 (histogram, 1.6.0), `dsp_thread_page_faults_total{kind}`,
 `dsp_thread_context_switches_total{kind}` (1.6.0), `dsp_load_ratio`
 (block time / block period), `plan_swaps_total`, `plan_compile_seconds`,

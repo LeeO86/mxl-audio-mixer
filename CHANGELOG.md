@@ -26,6 +26,12 @@ Added:
 - Metric `mxl_audio_mixer_sender_enabled{sender}`, `nmos_enabled` per output in the status, log `sender_enabled` / `sender_disabled` with the client's address.
 - `THIRD_PARTY_LICENSES.md`: name, version, licence and source of everything the image ships, written at the image build; the texts are in the image under `/usr/share/doc/mxl-audio-mixer`.
 
+- Metric `mxl_audio_mixer_dsp_longest_stall_seconds`: the longest stall of the DSP thread (late wake-up or long block, from 4 ms) in the last 60 s, so a single one is seen at a 30 s scrape. A Grafana panel for it, and an example alert on wake-ups more than 2 ms late (`deploy/prometheus/alerts.yaml`).
+
+Fixed:
+
+- UI: a quick second click on PFL or AFL could repeat the first one instead of undoing it, because a status from before the click showed the old state again. In the same way, picking two strips quickly could show the first one again for a moment.
+
 Changed:
 
 - mxl-nmos 0.1.2.

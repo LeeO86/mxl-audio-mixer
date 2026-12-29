@@ -389,7 +389,8 @@ ORT_LIB_LOCATION=/opt/ort cargo build --release
 
 The image is `ghcr.io/leeo86/mxl-audio-mixer` (uid 1000; tags `X.Y.Z`,
 `git-<sha7>`, `nightly-dev`; no moving `X.Y` or `X` since 1.9.0). `deploy/k8s/deployment.yaml` shows the platform
-conventions; `deploy/grafana/` has a dashboard. The development set-up is in
+conventions; `deploy/grafana/` has a dashboard,
+`deploy/prometheus/` an example alert. The development set-up is in
 [`docs/development.md`](docs/development.md).
 
 On the platform: the MXL root at `/Volumes/mxl` (hostPath), a writable `/config`,
@@ -449,7 +450,14 @@ running (preempted, or waiting in the kernel). Read the misses with
 e.g. a busy SMT sibling, a kernel thread or an interrupt on its CPU) against
 `dsp_block_seconds` (worked longer than a block), and the DSP thread's
 `dsp_thread_context_switches_total{kind="involuntary"}` (preempted) and
-`dsp_thread_page_faults_total{kind="major"}` (waited for a page from disk). At start
+`dsp_thread_page_faults_total{kind="major"}` (waited for a page from disk).
+`dsp_longest_stall_seconds` shows single stalls at any scrape interval up to 60 s: it
+is the longest stall of the **last 60 s**, where a stall is the larger of how late the
+thread woke and how long one block took. Only stalls of two blocks (4 ms) or more
+count, as in the log; without one it is 0. It is read ten times a second and holds the
+first 64 stalls of such a tenth. A stall is not a hole in the audio: below 20 ms the
+blocks are only late. [`deploy/prometheus/alerts.yaml`](deploy/prometheus/alerts.yaml) has an example alert
+on wake-ups more than 2 ms late. At start
 the mixer takes a local memory policy (`MIXER_NUMA_LOCAL`), so the kernel's automatic
 NUMA balancing does not unmap and move the DSP thread's pages (in the lab: 12 000
 hinting faults and 79 page moves on the DSP thread in its first minutes without it,
@@ -1340,7 +1348,8 @@ their answers at once.
 `dsp_block_seconds` (histogram), `dsp_deadline_misses_total` (blocks skipped, as
 silence, when the DSP thread is more than 20 ms behind; 1.6.0 counts each once, 1.5 counted a late wake and its skipped block, two per
 stall), `dsp_wake_late_seconds` (histogram: how late the DSP thread woke after a
-block's deadline, the scheduler's part of a miss), `dsp_thread_page_faults_total{kind}`
+block's deadline, the scheduler's part of a miss), `dsp_longest_stall_seconds` (the longest
+stall in the last 60 s, see "Deadline misses"), `dsp_thread_page_faults_total{kind}`
 (`minor`, `major`) and `dsp_thread_context_switches_total{kind}` (`voluntary`,
 `involuntary`: preemptions) of the DSP thread, `dsp_load_ratio`,
 `dsp_realtime` (1 when the DSP thread runs `SCHED_FIFO`), `plan_swaps_total`, `plan_compile_seconds` (last compile), `meter_drops_total`
@@ -1391,7 +1400,7 @@ gain reduction, limiter ceiling and latency, loudness and its controls),
 layouts, show history, PPM, correlation, the analyser, the events WebSocket),
 `tests/integration/ui.sh` (the UI in headless Chrome with two clients: every action
 checked on the API and on the other client; tally and AFV; a toggle pressed twice
-around a late mix; the processing tiles (a band reset by a double-click, a tile
+around a late mix, status or selection event; solos on a slow link; the processing tiles (a band reset by a double-click, a tile
 opened and closed by its header and dragged while the wheel scrolls, the next and
 previous strip); a monitor's Mute, channel mute and solo, Remove; a send by two
 clicks in the matrix, a bus's taps, a strip's direct out and its copied flow id;

@@ -74,11 +74,37 @@ pub const MOMENTARY_HOLD: std::time::Duration = std::time::Duration::from_secs(3
 /// Most log lines a minute about a late DSP thread.
 const STALL_LINES: u64 = 10;
 
+/// The longest stall of the DSP thread in the last [`LongestStall::WINDOW`]: a
+/// scrape every 30 s sees each one.
+#[derive(Default)]
+pub struct LongestStall(std::collections::VecDeque<(Instant, u64)>);
+
+impl LongestStall {
+    const WINDOW: Duration = Duration::from_secs(60);
+
+    /// Keeps only stalls that no later one exceeds, so the first is the longest.
+    fn add(&mut self, at: Instant, ns: u64) {
+        while self.0.back().is_some_and(|&(_, last)| last <= ns) {
+            self.0.pop_back();
+        }
+        self.0.push_back((at, ns));
+        self.0.retain(|&(t, _)| at.duration_since(t) < Self::WINDOW);
+    }
+
+    pub fn ns(&self, now: Instant) -> u64 {
+        self.0
+            .iter()
+            .find(|&&(t, _)| now.duration_since(t) < Self::WINDOW)
+            .map_or(0, |&(_, ns)| ns)
+    }
+}
+
 pub struct Control {
     pub engine: Engine,
     /// Stalls since `stall_window` (see [`Control::log_stalls`]).
     stall_lines: u64,
     stall_window: Instant,
+    pub longest_stall: LongestStall,
     pub inputs: Inputs,
     pub outputs: Outputs,
     /// Every output existed at once since the start (`/readyz`): an output
@@ -189,6 +215,7 @@ impl Control {
             engine,
             stall_lines: 0,
             stall_window: Instant::now(),
+            longest_stall: LongestStall::default(),
             inputs,
             outputs,
             outputs_existed: false,
@@ -752,6 +779,8 @@ impl Control {
         }
         while let Ok(s) = self.engine.stalls.pop() {
             self.stall_lines += 1;
+            self.longest_stall
+                .add(Instant::now(), s.wake_late_ns.max(s.block_ns));
             if self.stall_lines <= STALL_LINES {
                 tracing::warn!(
                     wake_late_us = s.wake_late_ns / 1_000,
@@ -2019,6 +2048,23 @@ fn input_label_clashes<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<String>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_longest_stall_stays_for_a_minute() {
+        use super::LongestStall;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut l = LongestStall::default();
+        assert_eq!(l.ns(at(0)), 0);
+        l.add(at(0), 5);
+        l.add(at(10), 50);
+        l.add(at(20), 30);
+        assert_eq!(l.ns(at(20)), 50);
+        assert_eq!(l.ns(at(69)), 50, "two scrapes 30 s apart see it");
+        assert_eq!(l.ns(at(70)), 30, "then the longest of the rest");
+        assert_eq!(l.ns(at(80)), 0);
+    }
+
     #[test]
     fn inputs_with_one_label() {
         let clashes = super::input_label_clashes(["Mic", "Input 2", "Mic "].into_iter());

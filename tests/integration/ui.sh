@@ -13,6 +13,7 @@
 # how fast a change from elsewhere shows (D3): web/tests/live17.mjs;
 # the inputs, panner and A/B input sets of 1.7.0 (B2–B5): web/tests/inputs17.mjs;
 # the console of 1.7.0 (strip, menus, dialogs, A1–A16): web/tests/console17.mjs.
+# Late pushes against this browser's own clicks: web/tests/races.mjs.
 # Needs `npm ci` in web/
 # and Chrome (CHROME, default /usr/bin/google-chrome). Screenshots: $IT_OUT/ui/.
 # shellcheck source=tests/integration/lib.sh
@@ -37,6 +38,7 @@ api PUT /api/v1/sends/gtr/main >/dev/null
 api PUT /api/v1/outputs/main >/dev/null
 
 TSL_UDP="$TSL_UDP" node "$ROOT/web/tests/ui.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/ui.mjs"
+node "$ROOT/web/tests/races.mjs" "$WEB" || fail "web/tests/races.mjs"
 node "$ROOT/web/tests/logic.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/logic.mjs"
 node "$ROOT/web/tests/console.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/console.mjs"
 node "$ROOT/web/tests/spatial.mjs" "$WEB" "$IT_OUT/ui" || fail "web/tests/spatial.mjs"

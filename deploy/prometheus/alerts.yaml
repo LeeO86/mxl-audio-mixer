@@ -1,0 +1,16 @@
+# Example alerts for Prometheus (rule_files). Set the times and the severity to your operation.
+groups:
+  - name: mxl-audio-mixer
+    rules:
+      # The DSP thread woke more than 2 ms (one block) after its deadline. Up to 20 ms the blocks leave
+      # late but complete; a reader with less margin than that hears it.
+      - alert: MixerDspWokeLate
+        expr: >
+          increase(mxl_audio_mixer_dsp_wake_late_seconds_count[5m])
+          - ignoring(le) increase(mxl_audio_mixer_dsp_wake_late_seconds_bucket{le="0.002"}[5m])
+          > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: the DSP thread woke more than 2 ms late {{ $value | printf \"%.0f\" }} times in 5 minutes"
+          description: "The longest stall is in mxl_audio_mixer_dsp_longest_stall_seconds, the cause in the log lines \"DSP thread late\"."
