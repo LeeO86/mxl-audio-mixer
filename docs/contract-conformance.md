@@ -70,7 +70,7 @@ is a check by hand on the 1.7.3 image, not a test in CI.
 | NMOS-23 | gap | A flow that is not there yet is accepted (`inputs.sh`). A domain that is not there yet is refused, with the reason |
 | NMOS-24 | met | `lifecycle.sh`; `connections.json` is written on every change |
 | NMOS-25 | met | The routing tab changes only the mixer's own receivers |
-| NMOS-26 | met | `senders.sh`; an activation with other ids than the sender's own is refused |
+| NMOS-26 | met | `senders.sh`; other ids than the sender's own are refused with 400, `null` is taken |
 | NMOS-27 | met | An activation never waits for media |
 | NET-1 | met | README "Ports and exit codes" |
 | NET-2 | met | All ports are settings; `link.sh` runs two mixers on one host |

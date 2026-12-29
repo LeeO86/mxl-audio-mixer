@@ -7,8 +7,9 @@ use mxl_nmos::{
     media_types, Cause, Device, Format, MxlDomain, Node, NodeImplementation, Receiver,
     ReceiverCaps, Role,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
+use uuid::Uuid;
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -90,40 +91,110 @@ impl LastClient {
     }
 }
 
-/// `router` with the IS-05 `/constraints` of the senders: only their own domain and
-/// flow id, as an activation with others is refused. (The crate names every domain.)
-pub fn own_constraints(router: axum::Router, control: LoopCheck) -> axum::Router {
+/// Why a staging request asks for ids that are not the sender's `own` (domain, flow);
+/// `null`, `"auto"` and no ids stand for its own (BCP-007-03).
+fn foreign_ids(params: &Value, own: (Uuid, Uuid)) -> Option<String> {
+    let leg = &params["transport_params"][0];
+    [("mxl_domain_id", own.0), ("mxl_flow_id", own.1)]
+        .into_iter()
+        .find_map(|(name, own)| {
+            let id = Uuid::parse_str(leg[name].as_str()?).ok()?;
+            (id != own)
+                .then(|| format!("{name} {id} is not in /constraints: this sender has {own}"))
+        })
+}
+
+/// `router` with the ids of the senders fixed: `/constraints` names only their own
+/// domain and flow (the crate names every domain), and a staging request with others
+/// is refused with 400, single and bulk, before anything is staged.
+pub fn own_ids(router: axum::Router, control: LoopCheck) -> axum::Router {
+    use axum::body::{to_bytes, Body};
     use axum::extract::{Request, State};
+    use axum::http::{header::CONTENT_LENGTH, Method, StatusCode};
     use axum::middleware::Next;
-    use axum::response::Response;
-    async fn answer(State(control): State<LoopCheck>, req: Request, next: Next) -> Response {
-        let sender = req
-            .uri()
-            .path()
-            .trim_end_matches('/')
-            .strip_prefix("/x-nmos/connection/v1.2/single/senders/")
-            .and_then(|p| p.strip_suffix("/constraints"))
-            .and_then(|id| uuid::Uuid::parse_str(id).ok());
-        let get = req.method() == axum::http::Method::GET;
-        let mut response = next.run(req).await;
-        if let (true, Some(id), Some(control)) = (get, sender, control.get()) {
-            let ids = control
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .sender_ids(id);
-            if let Some((domain, flow)) = ids {
-                let body = json!([{
-                    "mxl_domain_id": {"enum": [domain]},
-                    "mxl_flow_id": {"enum": [flow]}
-                }]);
-                // The crate's headers (CORS) stay.
-                response
-                    .headers_mut()
-                    .remove(axum::http::header::CONTENT_LENGTH);
-                *response.body_mut() = body.to_string().into();
-            }
-        }
+    use axum::response::{IntoResponse, Response};
+    const LIMIT: usize = 2 << 20;
+
+    // The crate's answer (its CORS headers stay) with another body.
+    fn with_body(mut response: Response, body: &Value) -> Response {
+        response.headers_mut().remove(CONTENT_LENGTH);
+        *response.body_mut() = body.to_string().into();
         response
+    }
+
+    async fn answer(State(control): State<LoopCheck>, req: Request, next: Next) -> Response {
+        let ids = |sender: &str| {
+            let control = control.get()?.lock().unwrap_or_else(|e| e.into_inner());
+            control.sender_ids(Uuid::parse_str(sender).ok()?)
+        };
+        let path = req.uri().path().trim_end_matches('/').to_string();
+        let Some(path) = path.strip_prefix("/x-nmos/connection/v1.2/") else {
+            return next.run(req).await;
+        };
+        let single = path
+            .strip_prefix("single/senders/")
+            .and_then(|p| p.split_once('/'));
+        match (req.method(), single) {
+            (&Method::GET, Some((sender, "constraints"))) => {
+                let own = ids(sender);
+                let response = next.run(req).await;
+                match own {
+                    Some((domain, flow)) => with_body(
+                        response,
+                        &json!([{
+                            "mxl_domain_id": {"enum": [domain]},
+                            "mxl_flow_id": {"enum": [flow]}
+                        }]),
+                    ),
+                    None => response,
+                }
+            }
+            (&Method::PATCH, Some((_, "staged"))) | (&Method::POST, None)
+                if single.is_some() || path == "bulk/senders" =>
+            {
+                let (parts, body) = req.into_parts();
+                let Ok(bytes) = to_bytes(body, LIMIT).await else {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                };
+                let mut body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                // A refused request goes on without its content: the crate answers 400
+                // for it, and only the reason is put in here.
+                let refused = json!({"refused": null});
+                let mut why = Vec::new();
+                if let Some((sender, _)) = single {
+                    if let Some(reason) = ids(sender).and_then(|own| foreign_ids(&body, own)) {
+                        why.push((None, reason));
+                        body = refused;
+                    }
+                } else {
+                    for (i, entry) in body.as_array_mut().into_iter().flatten().enumerate() {
+                        let own = entry["id"].as_str().and_then(ids);
+                        if let Some(reason) = own.and_then(|own| foreign_ids(&entry["params"], own))
+                        {
+                            why.push((Some(i), reason));
+                            entry["params"] = refused.clone();
+                        }
+                    }
+                }
+                if why.is_empty() {
+                    return next.run(Request::from_parts(parts, bytes.into())).await;
+                }
+                let mut request = Request::from_parts(parts, Body::from(body.to_string()));
+                request.headers_mut().remove(CONTENT_LENGTH);
+                let mut response = next.run(request).await;
+                let bytes = to_bytes(std::mem::take(response.body_mut()), usize::MAX).await;
+                let mut body: Value =
+                    serde_json::from_slice(&bytes.unwrap_or_default()).unwrap_or_default();
+                for (i, reason) in why {
+                    match i {
+                        Some(i) => body[i]["debug"] = json!(reason),
+                        None => body["debug"] = json!(reason),
+                    }
+                }
+                with_body(response, &body)
+            }
+            _ => next.run(req).await,
+        }
     }
     router.layer(axum::middleware::from_fn_with_state(control, answer))
 }
@@ -224,6 +295,23 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sender_has_only_its_own_ids() {
+        let own = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let why = |domain: Value, flow: Value| {
+            let leg = json!({"mxl_domain_id": domain, "mxl_flow_id": flow});
+            foreign_ids(&json!({"transport_params": [leg]}), own)
+        };
+        assert_eq!(foreign_ids(&json!({"master_enable": false}), own), None);
+        assert_eq!(why(json!(null), json!("auto")), None);
+        assert_eq!(
+            why(json!(own.0), json!(own.1.to_string().to_uppercase())),
+            None
+        );
+        assert!(why(json!(null), json!(own.0)).is_some());
+        assert!(why(json!(own.1), json!(own.1)).is_some());
+    }
 
     #[test]
     fn keys() {
