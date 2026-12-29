@@ -183,6 +183,18 @@ codes=$(curl -fsS -X POST -H 'content-type: application/json' "$NMOS/x-nmos/conn
 [[ "$(staged main)" == "$before" ]] || fail "a refused bulk entry changed /staged"
 agrees main true
 agrees aux true
+# The control href ends with "/": a client that adds "/single/..." sends "v1.2//single/...".
+slashes="$NMOS/x-nmos/connection/v1.2/"
+[[ "$(json "$slashes/single/senders//$(sender main)/constraints/" "d[0]['mxl_flow_id']['enum']")" == "['$MAIN']" ]] || fail "/constraints with a double slash does not name the own id"
+for body in "$(ids false null "\"$SURROUND\"")" "{\"transport_params\": [{\"mxl_flow_id\": \"$SURROUND\"}]}"; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' "$slashes/single/senders/$(sender main)/staged" -d "$body")
+    [[ "$code" == 400 ]] || fail "a foreign id over a path with a double slash: HTTP $code for $body"
+    [[ "$(staged main)" == "$before" ]] || fail "a refused PATCH with a double slash changed /staged"
+done
+codes=$(curl -fsS -X POST -H 'content-type: application/json' "$slashes/bulk//senders" \
+    -d "[{\"id\": \"$(sender main)\", \"params\": $(ids false null "\"$SURROUND\"")}]" | python3 -c "import json, sys; print([r['code'] for r in json.load(sys.stdin)])")
+[[ "$codes" == "[400]" && "$(staged main)" == "$before" ]] || fail "bulk with a double slash: $codes"
+agrees main true
 for own in null '"auto"'; do
     code=$(patch main "$(ids false "$own" "$own")")
     [[ "$code" == 200 && ! -e "$OWN/$MAIN.mxl-flow" ]] || fail "off with $own: HTTP $code"
@@ -193,7 +205,7 @@ done
 code=$(patch main "$(ids true "\"${DOMAIN^^}\"" "\"${MAIN^^}\"")")
 [[ "$code" == 200 ]] || fail "the own ids in capitals: HTTP $code"
 agrees main true
-pass "foreign ids: 400 with the right one, /staged and /active as before (at once, scheduled, only staged, bulk); null, auto and the own ids are taken"
+pass "foreign ids: 400 with the right one, /staged and /active as before (at once, scheduled, only staged, bulk, with a double slash in the path); null, auto and the own ids are taken"
 
 # A scheduled "off" is not lost when the format changes before its time.
 code=$(patch main '{"master_enable": false, "activation": {"mode": "activate_scheduled_relative", "requested_time": "2:0"}}')

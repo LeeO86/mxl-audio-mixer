@@ -127,15 +127,18 @@ pub fn own_ids(router: axum::Router, control: LoopCheck) -> axum::Router {
             let control = control.get()?.lock().unwrap_or_else(|e| e.into_inner());
             control.sender_ids(Uuid::parse_str(sender).ok()?)
         };
-        let path = req.uri().path().trim_end_matches('/').to_string();
-        let Some(path) = path.strip_prefix("/x-nmos/connection/v1.2/") else {
+        // As the crate reads it: empty parts do not count ("v1.2//single/...").
+        let path = req.uri().path().to_string();
+        let path: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        let ["x-nmos", "connection", "v1.2", path @ ..] = path.as_slice() else {
             return next.run(req).await;
         };
-        let single = path
-            .strip_prefix("single/senders/")
-            .and_then(|p| p.split_once('/'));
-        match (req.method(), single) {
-            (&Method::GET, Some((sender, "constraints"))) => {
+        let single = match path {
+            ["single", "senders", sender, _] => Some(*sender),
+            _ => None,
+        };
+        match (req.method(), path) {
+            (&Method::GET, ["single", "senders", sender, "constraints"]) => {
                 let own = ids(sender);
                 let response = next.run(req).await;
                 match own {
@@ -149,9 +152,8 @@ pub fn own_ids(router: axum::Router, control: LoopCheck) -> axum::Router {
                     None => response,
                 }
             }
-            (&Method::PATCH, Some((_, "staged"))) | (&Method::POST, None)
-                if single.is_some() || path == "bulk/senders" =>
-            {
+            (&Method::PATCH, ["single", "senders", _, "staged"])
+            | (&Method::POST, ["bulk", "senders"]) => {
                 let (parts, body) = req.into_parts();
                 let Ok(bytes) = to_bytes(body, LIMIT).await else {
                     return StatusCode::PAYLOAD_TOO_LARGE.into_response();
@@ -161,7 +163,7 @@ pub fn own_ids(router: axum::Router, control: LoopCheck) -> axum::Router {
                 // for it, and only the reason is put in here.
                 let refused = json!({"refused": null});
                 let mut why = Vec::new();
-                if let Some((sender, _)) = single {
+                if let Some(sender) = single {
                     if let Some(reason) = ids(sender).and_then(|own| foreign_ids(&body, own)) {
                         why.push((None, reason));
                         body = refused;
